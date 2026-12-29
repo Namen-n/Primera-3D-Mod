@@ -1,0 +1,30 @@
+{
+  "version": "516.1694",
+  "checkedAt": "2026-12-28T16:10:00+00:00",
+  "hashes": {
+    "byondwin.dll": "c345ce0b4249eba93b4d2a0fa927098ca3b1753a50fa56ca21e644e91a0db715",
+    "byondcore.dll": "af053701dca2bda033fea75d08f3f08643400d6777fe1aeba625770375fd830d",
+    "dreamseeker.exe": "3d320c66f7677b5bf09b36b3af8e975b3a647ca319103e48768ce101b0b998bb"
+  },
+  "hardwareVtable": "0x17fe88",
+  "renderScene": "0x112be0",
+  "presentScene": "0x10f280",
+  "lookupTexture": "0x116ee0",
+  "getMapText": "0x110670",
+  "mapIcon": {
+    "stride": 216,
+    "childrenBegin": "0xae",
+    "childrenEnd": "0xb0",
+    "transform": "0x8c",
+    "colorMatrix": "0xa4",
+    "iconWidth": "0x70",
+    "iconHeight": "0x72"
+  },
+  "exportsResolvedByName": [
+    "GraphicsWnd::ScreenEdge",
+    "GraphicsWnd::HitCid(DisplayPoint)"
+  ],
+  "staticAuditPassed": true,
+  "runtimeChecked": true,
+  "notes": "RVA candidates matched by normalized disassembly against 516.1687/516.1688 (ratio 1.000). GetMapIcons still allocates MapIcon with stride 0xd8; MapIcon copy code at byondcore RVA 0x2e06/0x2e14 confirms childrenBegin/childrenEnd at 0xae/0xb0. Runtime 2026-12-28 on Primera/MetaStation: IAT and vtable hooks installed, scene snapshot decoded (stride 216), click/hover MouseParams commands returned 1. Details in docs/VALIDATION.md."
+}

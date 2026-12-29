@@ -1,0 +1,12 @@
+{
+  "byondVersion": "516.1694",
+  "architecture": "x86",
+  "renderer": "Direct3D 9",
+  "sha256": {
+    "dreamseeker.exe": "3d320c66f7677b5bf09b36b3af8e975b3a647ca319103e48768ce101b0b998bb",
+    "byondcore.dll": "af053701dca2bda033fea75d08f3f08643400d6777fe1aeba625770375fd830d",
+    "byondwin.dll": "c345ce0b4249eba93b4d2a0fa927098ca3b1753a50fa56ca21e644e91a0db715"
+  },
+  "assetRepository": "https://github.com/SpaceStation220/Primera",
+  "assetBaselineCommit": "756b2da5568a2cc42aa68a8c1c3b505f83e68a93"
+}
