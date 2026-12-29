@@ -1,6 +1,6 @@
 # Сторонние компоненты и ресурсы
 
-## Графика в Primera 3D v0.1.0
+## Графика в Primera 3D v0.1.1
 
 Источник графики — [SpaceStation220/Primera, версия 756b2da](https://github.com/SpaceStation220/Primera/tree/756b2da5568a2cc42aa68a8c1c3b505f83e68a93). Вклад авторов Primera, BandaStation, /tg/station и других проектов отражён в [истории исходных файлов](https://github.com/SpaceStation220/Primera/commits/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/) и [ASSET_CREDITS.txt](ASSET_CREDITS.txt). В этом файле собраны уведомления из каталогов графики и модулей Primera с постоянными ссылками на оригиналы. Он охватывает и ресурсы, которые не используются в каждой сборке.
 

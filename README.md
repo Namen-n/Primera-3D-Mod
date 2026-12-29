@@ -4,7 +4,7 @@
 
 **[Скачать готовый мод для Windows · Primera-3D.zip](https://github.com/Namen-n/Primera-3D-Mod/releases/latest/download/Primera-3D.zip)**
 
-[Исходники v0.1.0](https://github.com/Namen-n/Primera-3D-Mod/archive/refs/tags/v0.1.0.zip) · [Как собрать мод](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.0/BUILD.md)
+[Исходники v0.1.1](https://github.com/Namen-n/Primera-3D-Mod/archive/refs/tags/v0.1.1.zip) · [Как собрать мод](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.1/BUILD.md)
 
 Для игры нужен установленный **BYOND 516.1694 (x86)** с Direct3D 9. Мод проверяет версию клиента перед подключением. Если обычно входите через аккаунт BYOND, авторизуйтесь в нём до запуска.
 
@@ -34,6 +34,6 @@
 
 ## Авторы и лицензии
 
-Версия 0.1.0 от 29 декабря 2026 года — модификация [SS13 First Person](https://github.com/TheSameEli/ss13_3d/tree/0015f4aec11e49e4765c261c40961de4d6ed31d4) автора TheSameEli. В адаптации Namen-n для Primera обновлены камера, освещение, управление и лаунчер. Добавлены библиотека 3D-моделей, переключение курсора и возврат прицела после чата.
+Версия 0.1.1 от 29 декабря 2026 года — модификация [SS13 First Person](https://github.com/TheSameEli/ss13_3d/tree/0015f4aec11e49e4765c261c40961de4d6ed31d4) автора TheSameEli. В адаптации Namen-n для Primera обновлены камера, освещение, управление и лаунчер. Добавлены библиотека 3D-моделей, переключение курсора и возврат прицела после чата. Поворот камеры на месте снова использует Alt («Остановиться (зажать)»).
 
-Код распространяется по [GNU AGPL v3](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.0/LICENSE) без гарантий. У игровой графики отдельные лицензии. В частности, часть графики космоподов доступна только для некоммерческого использования. Подробнее об [источниках и условиях](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.0/THIRD_PARTY.md). Уведомления и тексты лицензий входят в папку `licenses` готовой сборки.
+Код распространяется по [GNU AGPL v3](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.1/LICENSE) без гарантий. У игровой графики отдельные лицензии. В частности, часть графики космоподов доступна только для некоммерческого использования. Подробнее об [источниках и условиях](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.1.1/THIRD_PARTY.md). Уведомления и тексты лицензий входят в папку `licenses` готовой сборки.

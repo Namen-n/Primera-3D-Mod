@@ -168,7 +168,7 @@ unsigned cameraFacing(float angle) {
 }
 bool facingKey(void *client, unsigned direction, bool down) {
     const char *key = direction == 1 ? "North" : direction == 2 ? "East" : direction == 4 ? "South"
-                                               : direction == 8 ? "West" : "Ctrl";
+                                               : direction == 8 ? "West" : "Alt";
     char command[64];
     sprintf_s(command, "Key%s \"%s\" 0 0 0 0", down ? "Down" : "Up", key);
     int result = nativeCommandParser(client, command, 0, 0, 0);
@@ -203,7 +203,7 @@ void beginCameraTurn() {
     unsigned direction = cameraFacing(yaw.load());
     if (!client || !nativeCommandParser || facingTimer || direction == lastFacing || facingModifierHeld())
         return;
-    // Primera's keyLoop turns in place with Ctrl + arrow. A press and release
+    // Primera's keyLoop turns in place with Alt + arrow. A press and release
     // in one tick would be invisible to it. Arm cleanup before pressing either key.
     nextFacingAttempt = GetTickCount64() + turnHoldMs;
     facingTimer = SetTimer(nullptr, 0, turnHoldMs, finishCameraTurn);
@@ -258,7 +258,7 @@ unsigned char __fastcall filterNativeCommand(void *client, void *, const char *c
                                              unsigned char b, unsigned char c) {
     if (enabled && locked && command) {
         bool blocked = nativeMovementCommand(command);
-        // Do not turn a real hotkey (e.g. swap hands) into a Ctrl shortcut.
+        // Do not turn a real hotkey (e.g. swap hands) into an Alt shortcut.
         if (facingTimer && !blocked && !_strnicmp(command, "KeyDown ", 8))
             endCameraTurn();
         if (blocked || strstr(command, "KeyUp"))

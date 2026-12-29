@@ -75,7 +75,7 @@ struct TestClient {
     bool rejectLock = false;
     unsigned char __thiscall parse(const char *command, unsigned char, unsigned char, unsigned char) {
         commands.emplace_back(command);
-        return !(rejectLock && commands.back() == "KeyDown \"Ctrl\" 0 0 0 0");
+        return !(rejectLock && commands.back() == "KeyDown \"Alt\" 0 0 0 0");
     }
 };
 static void checkCameraTurns() {
@@ -104,8 +104,8 @@ static void checkCameraTurns() {
         assert(!worldMovement && !movementStepPending && turnCommands.size() == 2);
         finishCameraTurn(nullptr, WM_TIMER, facingTimer, 0);
         std::string key = std::string("\"") + arrows[i] + "\" 0 0 0 0";
-        assert((turnCommands == std::vector<std::string>{"KeyDown \"Ctrl\" 0 0 0 0", "KeyDown " + key,
-                                                         "KeyUp " + key, "KeyUp \"Ctrl\" 0 0 0 0"}));
+        assert((turnCommands == std::vector<std::string>{"KeyDown \"Alt\" 0 0 0 0", "KeyDown " + key,
+                                                         "KeyUp " + key, "KeyUp \"Alt\" 0 0 0 0"}));
         turnCommands.clear();
         nextFacingAttempt = 0;
         faceAfterStep(1u << i);
@@ -139,7 +139,7 @@ static void checkCameraTurns() {
     lookWindow = postedMovement.hwnd;
     beginCameraTurn();
     assert(!facingTimer && !lastFacing);
-    assert((turnCommands == std::vector<std::string>{"KeyDown \"Ctrl\" 0 0 0 0", "KeyUp \"Ctrl\" 0 0 0 0"}));
+    assert((turnCommands == std::vector<std::string>{"KeyDown \"Alt\" 0 0 0 0", "KeyUp \"Alt\" 0 0 0 0"}));
     SetFirstPersonClient(nullptr);
     nativeCommandParser = nullptr;
 }
