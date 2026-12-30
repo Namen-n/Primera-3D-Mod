@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Primera 3D" Manufacturer="Primera 3D" Language="1049" Codepage="1251"
+           Version="0.2.0" UpgradeCode="283EC650-437D-4D76-8B27-CF8CD657BA8F">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             SummaryCodepage="1251" Description="Primera 3D" Manufacturer="Primera 3D"/>
+    <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия Primera 3D."/>
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <Icon Id="Primera.ico" SourceFile="ss13_3d.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="Primera.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Namen-n/Primera-3D-Mod"/>
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/Namen-n/Primera-3D-Mod/releases/latest"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder"/>
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="Primera 3D">
+          <Component Id="App" Guid="48740ED3-7F8C-4A45-960C-E0D753DB991C">
+            <RegistryValue Root="HKCU" Key="Software\Primera 3D" Name="App" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+            <File Id="Launcher" Source="bin\Primera-3D.exe"/>
+            <File Id="Compatibility" Source="compatibility.json"/>
+            <File Id="Readme" Source="README.md"/>
+            <Shortcut Id="Desktop" Directory="DesktopFolder" Name="Primera 3D" Target="[#Launcher]" WorkingDirectory="INSTALLDIR" Icon="Primera.ico"/>
+            <Shortcut Id="Menu" Directory="ProgramMenuFolder" Name="Primera 3D" Target="[#Launcher]" WorkingDirectory="INSTALLDIR" Icon="Primera.ico"/>
+            <RemoveFolder Id="RemoveApp" On="uninstall"/>
+          </Component>
+          <Directory Id="Engine" Name="bin">
+            <Component Id="Native" Guid="6B917083-A33A-414B-B463-3AEC53F4802B">
+              <RegistryValue Root="HKCU" Key="Software\Primera 3D" Name="Native" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Id="Launch" Source="bin\launch.exe"/>
+              <File Id="Probe" Source="bin\scene_probe.dll"/>
+              <RemoveFolder Id="RemoveEngine" On="uninstall"/>
+            </Component>
+          </Directory>
+          <Directory Id="Notices" Name="licenses">
+            <Component Id="Licenses" Guid="29043D43-23D7-4842-B86B-71C1A203DA4D">
+              <RegistryValue Root="HKCU" Key="Software\Primera 3D" Name="Notices" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Id="License" Source="LICENSE"/>
+              <File Id="Authors" Source="AUTHORS.md"/>
+              <File Id="ThirdParty" Source="THIRD_PARTY.md"/>
+              <File Id="Credits" Source="ASSET_CREDITS.txt"/>
+              <RemoveFolder Id="RemoveNotices" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Complete" Title="Primera 3D" Level="1">
+      <ComponentRef Id="App"/>
+      <ComponentRef Id="Native"/>
+      <ComponentRef Id="Licenses"/>
+    </Feature>
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9"/>
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="13"/>
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="11" Bold="yes"/>
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/>
+      <DialogRef Id="ErrorDlg"/>
+      <DialogRef Id="FatalError"/>
+      <DialogRef Id="FilesInUse"/>
+      <DialogRef Id="MsiRMFilesInUse"/>
+      <DialogRef Id="PrepareDlg"/>
+      <DialogRef Id="ProgressDlg"/>
+      <DialogRef Id="ResumeDlg"/>
+      <DialogRef Id="UserExit"/>
+      <DialogRef Id="MaintenanceWelcomeDlg"/>
+      <DialogRef Id="MaintenanceTypeDlg"/>
+      <DialogRef Id="VerifyReadyDlg"/>
+      <DialogRef Id="ExitDialog"/>
+      <Dialog Id="Intro" Width="370" Height="200" Title="Primera 3D">
+        <Control Id="Logo" Type="Icon" X="19" Y="19" Width="36" Height="36" FixedSize="yes" IconSize="32" Text="AppIcon"/>
+        <Control Id="Title" Type="Text" X="62" Y="23" Width="290" Height="22" Transparent="yes" Text="{\WixUI_Font_Title}Установка Primera 3D [ProductVersion]"/>
+        <Control Id="Info" Type="Text" X="22" Y="60" Width="327" Height="42" Text="Мод для Space Station 13 будет установлен для вашей учётной записи. Ярлыки появятся на рабочем столе и в меню «Пуск»."/>
+        <Control Id="Client" Type="Text" X="22" Y="108" Width="327" Height="40" Text="Откройте Primera 3D и укажите адрес сервера. Если у вас нет BYOND 516.1694, его можно скачать в лаунчере."/>
+        <Control Id="Line" Type="Line" X="0" Y="155" Width="370" Height="1"/>
+        <Control Id="Install" Type="PushButton" X="183" Y="166" Width="90" Height="22" Default="yes" Text="Установить">
+          <Publish Event="EndDialog" Value="Return">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="281" Y="166" Width="74" Height="22" Cancel="yes" Text="Отмена">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="Intro" Before="ProgressDlg">NOT Installed</Show>
+      </InstallUISequence>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+    </UI>
+    <Binary Id="AppIcon" SourceFile="ss13_3d.ico"/>
+    <UIRef Id="WixUI_Common"/>
+  </Product>
+</Wix>

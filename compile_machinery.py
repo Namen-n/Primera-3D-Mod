@@ -10,6 +10,7 @@ from PIL import Image
 from asset_utils import fingerprint, alpha_fingerprint
 from machinery_meshes import machine_mesh, FLOOR_MACHINE, COUNTER_MACHINE, WALL_STYLES
 from structure_glb import glb
+import facility_meshes as facility
 from door_meshes import DOORS, door_mesh, door_style, phases
 from station_devices import (equipment, runtime_states, device_mesh, PLANS, MOUNTS, MOUNT_ONLY,
                              FLOOR_DEVICE, MOUNTED, COLOURED, GAS, SPECIAL)
@@ -68,12 +69,14 @@ EXTRA = {
 # a plumbing attachment or part of a machine spanning several tiles.
 FRONT_PROFILES = (PROFILES - {'big_manipulator','bouldertech','doppler_array','electrolyzer',
                               'mailsorter','mineral','ore_silo','overmap_bluespace_drive'}) | {
-    'computer','cell_charger','normandy_suit_storage','suit_storage_unit','teapot',
+    'cell_charger','normandy_suit_storage','suit_storage_unit','teapot',
     'destructive_scanner','plate_press','photobooth','tanya_fabricator','byteforge',
     'chem_master','chem_recipe_debug','expedition_sample_analyzer'}
 
 
 def can_turn(family,style,kind,width):
+    if style=='console': return False
+    if style in facility.FIXED: return False
     if width!=32 or kind not in (FLOOR_MACHINE,COUNTER_MACHINE): return False
     if family in ('atmospherics','portable_atmospherics','plumbing','door'): return False
     if style=='profile': return family in FRONT_PROFILES
@@ -88,6 +91,8 @@ def recipe(path, row):
     if family=='door' and icon: return door_style(icon,state)
     if not icon or opaque or not state:
         return None
+    facility_style = facility.SHEETS.get(Path(icon).stem,{}).get(state)
+    if facility_style: return facility_style
     extra = equipment(path,icon,state)
     if extra: return extra
     if family=='power' and state=='apc0': return 'apc'
@@ -125,6 +130,8 @@ def recipe(path, row):
 def variants(state,style,layers,states):
     if style in DOORS: return phases(style,state,states)
     names = [state,*EXTRA.get(state,()),*runtime_states(style,state,states)]
+    if style in facility.STYLES:
+        names.extend(facility.phases(style,state))
     if style=='vendor':
         names += [state+'-off',state+'-broken',*layers]
     elif style in ('dispenser','drinks'):
@@ -136,7 +143,7 @@ def variants(state,style,layers,states):
     return [s for s in dict.fromkeys(names) if s and s in states]
 
 
-def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
+def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed,records_out=None):
     catalog = json.loads(Path(__file__).with_name('models').joinpath('machinery.json').read_text(encoding='utf-8'))
     shared = set(catalog['shared'])
     sheets = defaultdict(list)
@@ -170,10 +177,10 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
             return cache[rect]
         for path,(_,base,_,_,_,_,*layers),style in entries:
             family = path.split('/')[3]
-            kind = COUNTER_MACHINE if family in TABLES else FLOOR_MACHINE
+            kind = COUNTER_MACHINE if family in TABLES or style in facility.TABLETOP else FLOOR_MACHINE
             if style in WALL_STYLES: kind = 14
             if style in DOORS: kind = 1
-            if style in PLANS: kind = FLOOR_DEVICE
+            if style in PLANS or style in facility.FLOOR: kind = FLOOR_DEVICE
             if style in GAS: kind = COLOURED
             if style in MOUNTS: kind = 14
             if style=='luminaire': kind = 16
@@ -181,7 +188,7 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
             if base in MOUNT_ONLY and style in MOUNTS: kind = MOUNTED
             # Other users here are stationary replicas, or wall frames
             # guarded by a real mounting offset in volume.cpp.
-            equivalent = kind==MOUNTED or style in ('surveillance','sensor','slots','sleeper',
+            equivalent = kind==MOUNTED or style in ('warp_beacon','unloader','surveillance','sensor','slots','sleeper',
                                                     'scope','laptop','turret_base') or (
                 icon=='icons/obj/machines/computer.dmi' and base=='television'
             ) or (
@@ -194,10 +201,14 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
                 if not equivalent and f'{icon}#{state}' in shared: continue
                 for i,(direction,rect) in enumerate(states[state]):
                     image,key = frame(rect)
-                    if image.width not in (32,48,64) or image.height>64 or image.getchannel('A').getextrema()[1]<=8:
+                    if style in facility.LARGE:
+                        if image.size!=(96,96): continue
+                    elif image.width not in (32,48,64) or image.height>64:
                         continue
+                    if image.getchannel('A').getextrema()[1]<=8: continue
                     if style in DOORS and image.height not in (32,64): continue
-                    if image.width==64 and style not in DOORS and style not in ('experimentor','wall_screen','profile','map_table','shield_generator'): continue
+                    if image.width==64 and style not in DOORS and style not in (
+                            'experimentor','wall_screen','profile','map_table','shield_generator','normandy'): continue
                     l,t,r,b = image.getbbox()
                     if style=='vendor' and (r-l<18 or b-t<24): continue
                     if style=='profile' and (r-l<7 or b-t<9): continue
@@ -207,7 +218,7 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
                     filling = None
                     if style in DOORS:
                         face_index = i
-                        if image.size==(64,64) and direction:
+                        if direction and (image.size==(64,64) or Path(icon).stem.startswith('shutters')):
                             face_index = i-direction+1
                             image = frame(states[state][face_index][1])[0]
                         if direction and style not in ('windoor','edge_firelock'):
@@ -227,6 +238,7 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
                         conflicts.add(key)
                         continue
                     def build():
+                        if style in facility.STYLES: return facility.facility_mesh(image,style,state,direction)
                         if style in DOORS: return door_mesh(image,style,state,filling)
                         if style in PLANS or style in MOUNTS or style in GAS or style in SPECIAL:
                             return device_mesh(image,style,state)
@@ -270,6 +282,8 @@ def compile_machinery(root,output,export,blocked,read_sheet,write_if_changed):
         valid = keys-conflicts
         records[path]['status']='bound' if valid==keys else 'partial' if valid else 'shared'
     if not matches: raise ValueError('No usable machinery frames')
+    if records_out is not None:
+        records_out.update(records)
     report = {'types':len(records),'models':len(exported),'frames':len(matches),
               'shapes':len({v[4] for v in matches.values()}),
               'status':dict(Counter(row['status'] for row in records.values()))}

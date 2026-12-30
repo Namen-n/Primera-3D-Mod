@@ -126,6 +126,26 @@ static void checkCameraTurns() {
     HandleFirstPersonMessage(turn);
     assert(lastFacing == 1 && facingTimer);
     auto oldTimer = facingTimer;
+    SetFirstPersonDrive(MechDrive::standard);
+    assert(!facingTimer && !lastFacing && turnCommands.size() == 4);
+    nextFacingAttempt = 0;
+    unsigned before = postedCount;
+    queueCameraTurn();
+    beginCameraTurn(); // A turn queued while on foot must also be ignored.
+    assert(postedCount == before && turnCommands.size() == 4);
+    for (unsigned i = 0; i < 4; ++i) {
+        yaw = i * 1.570796327f;
+        followMovementYawFromPhysical(1);
+        assert(worldMovement == (1u << i));
+        followMovementYawFromPhysical(0);
+        movementStepPending = false;
+    }
+    SetFirstPersonDrive(MechDrive::cardinal);
+    yaw = 1.1f;
+    followMovementYawFromPhysical(1);
+    assert(worldMovement == 2 && cameraMovement(yaw.load(), 1, 0) == 3);
+    SetFirstPersonDrive(MechDrive::none);
+    yaw = 0;
     release();
     finishCameraTurn(nullptr, WM_TIMER, oldTimer, 0);
     assert(!facingTimer && !lastFacing && !locked && turnCommands.size() == 4);
@@ -449,6 +469,47 @@ static void checkStructureLibrary() {
     auto console = lib.find(0x7922411d545318d9ull, 32, 32);
     auto eastConsole = lib.find(0x22c9b3a4fe60e642ull, 32, 32);
     auto vendor = lib.find(0xf4b75bb156841a4eull, 32, 32);
+    for (auto key : {0xed2fbe9e35d67dacull,0xb3c2c16ce3241e1cull,0xa0d97cdd30e93211ull}) {
+        auto large = lib.find(key,96,96);
+        assert(large && large->count > 100 && (large->flags & machine));
+        assert(!large->turnable && !(large->flags & tall));
+    }
+    auto dish = lib.find(0x5c2dd5ba894baa5cull,32,32);
+    assert(dish && !dish->turnable && (dish->flags & machine));
+    auto foam = lib.find(0x40d7c2c444a27f94ull,32,32);
+    auto port = lib.find(0x8e82951d8ba9c403ull,32,32);
+    assert(foam && foam->kind == floorDevice && object(2,-6,foam->kind));
+    assert(port && port->facing == 3 && !port->turnable && (port->flags & machine));
+    auto scanner = lib.find(0xf2f47d8712ea1a87ull,32,64);
+    auto lowered = lib.find(0x230a33230c2aa4aeull,32,64);
+    auto booth = lib.find(0x77a837c276d6f345ull,64,64);
+    auto shutter = lib.find(0x63a7e524e6f9ab33ull,64,64);
+    for (auto part : {scanner,lowered,booth,shutter}) {
+        assert(part && (part->flags & (machine | tall)) == (machine | tall));
+        assert(!part->turnable);
+    }
+    assert(lowered->count < scanner->count && booth->count < shutter->count);
+    auto ectoscope = lib.find(0x864fd3b2e1f62c14ull,32,32);
+    auto bitVendor = lib.find(0x4b7147e71843e3bfull,32,32);
+    assert(ectoscope && ectoscope->kind == counterMachine);
+    assert(bitVendor && bitVendor->facing == 3 && !bitVendor->turnable);
+    for (auto hash : {0x4f9f1029e65fc223ull,0xfbc0932b21b78a69ull}) {
+        auto pot = lib.find(hash,32,32);
+        assert(pot && pot->kind == decoration && !pot->turnable && !pot->flags);
+    }
+    assert(!lib.find(0xf30ac1c822d8bb5eull,32,32)); // Potty light overlay
+    auto wallFlag = lib.find(0xab8ad66344535172ull,32,32);
+    assert(wallFlag && wallFlag->kind == 14 && (wallFlag->flags & wall) && !wallFlag->turnable);
+    for (auto hash : {0xbdbb1a45368d8366ull,0x7d5a1ef58efee094ull,0xadafafffa7e56883ull}) {
+        auto banner = lib.find(hash,32,32);
+        assert(banner && banner->kind == decoration && !banner->flags);
+    }
+    for (auto hash : {0xe0fe61bf4936f952ull,0x4c7af6f132a2b437ull,0x5dc18ba78e30e2d7ull}) {
+        auto plant = lib.find(hash,32,32); // garden, harvested Lavaland and expedition flora
+        assert(plant && plant->kind == decoration && !plant->turnable);
+    }
+    auto shredder = lib.find(0xc133e70b7b453738ull,32,32);
+    assert(shredder && shredder->turnable && shredder->kind == counterMachine);
     auto appliance = lib.find(0xa69d65dc10fb9d8full, 32, 32);
     auto cryo = lib.find(0x01575a693839a421ull, 32, 64);
     auto alarm = lib.find(0x146bf223b0bb9f10ull, 32, 32);
@@ -460,7 +521,9 @@ static void checkStructureLibrary() {
     assert(appliance && appliance->kind == counterMachine && cryo && (cryo->flags & tall));
     assert(alarm && (alarm->flags & (wall | machine)) == (wall | machine) && alarm->kind == 14);
     assert(working && working->kind == vendor->kind && working->count == vendor->count);
-    assert(vendor->turnable && console->turnable && appliance->turnable);
+    auto arcade = lib.find(0x61a558e79a5d8d36ull, 32, 32);
+    assert(vendor->turnable && arcade && arcade->turnable && appliance->turnable);
+    assert(!console->turnable && !eastConsole->turnable);
     assert(!alarm->turnable && !grille->turnable);
     assert(grille && grille->count == 10 && (grille->flags & glazing));
     assert(fuel && fuel->count > 200 && crate && crate->kind == 22);
@@ -630,6 +693,300 @@ static void checkTableLayersAndSpeaker() {
     puts("Native tables, Hide layer, offset machines and stationary speaker depth: OK");
 }
 
+static void checkStationFixtures() {
+    const auto &lib = StructureModels::library();
+    Camera camera = {512, 384, {true, 0, 0}};
+    activeCamera = &camera;
+    auto lw = lightWidth, lh = lightHeight;
+    lightWidth = lightHeight = 512;
+    Texture art;
+    art.w = art.h = 32;
+    art.alpha.assign(1024, 255);
+    Batch batch = {&art, {}};
+    unsigned char raw[12][stride] = {};
+    auto make = [&](unsigned i, float layer = 3.f) {
+        auto icon = raw[i];
+        icon[12] = 2;
+        icon[16] = static_cast<unsigned char>(i + 1);
+        memcpy(icon + 0x14, &layer, 4);
+        return Sprite{icon, -16, -80, -4, 0, ~0u, -1};
+    };
+    auto draw = [&](const Sprite &s) {
+        batch.vertices.clear();
+        sprite(batch, s, camera);
+        assert(!batch.vertices.empty());
+    };
+    auto stove = make(0, 2.9f);
+    stove.model = lib.find(0x1137bbe96f0999ceull, 32, 32);
+    assert(stove.model && lib.find(0xacfbb899ea870de9ull, 32, 32));
+    stove.kind = stove.model->kind;
+    stove.griddle = true;
+    std::vector<Sprite> scene = {stove, make(1)};
+    scene[1].parent = 0;
+    raw[1][0x50] = 12; // A child without usable turf coordinates.
+    placeGriddleItems(scene, camera);
+    assert(scene[1].supportZ == 16.25f);
+    camera.view.pitch = std::atan2(16.25f - camera.eyeZ, 64.f);
+    AimHit hit;
+    float depth = 1e30f;
+    for (auto &s : scene) {
+        draw(s);
+        pickTriangles(batch, 0, s, camera, hit, depth);
+    }
+    assert(hit.cid == field<uint64_t>(raw[1], 0xc) && std::abs(hit.y + 64) < 1);
+    camera.view.pitch = 0;
+    for (unsigned i = 2; i <= 8; ++i)
+        scene.push_back(make(i));
+    scene.push_back(make(9, 2.f));
+    scene.push_back(make(10));
+    scene.back().level = 1;
+    placeGriddleItems(scene, camera);
+    for (unsigned i = 1; i <= 8; ++i) {
+        auto &item = scene[i];
+        assert(item.supportZ == 16.25f && item.cookingSize > 0);
+        draw(item);
+        for (auto &v : batch.vertices)
+            assert(std::abs(v.cx) <= 12 && std::abs(v.cz - 64) <= 9 && v.cy + camera.eyeZ == 16.25f);
+        for (unsigned j = 1; j < i; ++j)
+            assert(item.cookingX != scene[j].cookingX || item.cookingY != scene[j].cookingY);
+    }
+    assert(!scene[9].supportZ && !scene[10].supportZ);
+
+    auto suit = make(11);
+    suit.mech = 1;
+    suit.anchor = {suit.data, suit.x, suit.y};
+    draw(suit);
+    assert(batch.vertices.size() == 6 && batch.vertices[0].cy + camera.eyeZ == 40);
+    suit.anchor = {suit.data, 240, 176};
+    assert(!locateViewer(camera, {suit}) && drive == MechDrive::none);
+    suit.mech = 2;
+    assert(locateViewer(camera, {suit}) == field<uint64_t>(suit.data, 0xc));
+    assert(camera.eyeZ == 32 && drive == MechDrive::standard);
+    auto pedestrian = make(10);
+    raw[10][12] = 1;
+    pedestrian.anchor = {pedestrian.data, 240, 176};
+    assert(locateViewer(camera, {suit, pedestrian}) == field<uint64_t>(pedestrian.data, 0xc));
+    assert(camera.eyeZ == 24 && drive == MechDrive::none);
+    suit.mech = 3;
+    assert(locateViewer(camera, {suit}) && drive == MechDrive::cardinal);
+    suit.anchor.x += 32;
+    assert(!locateViewer(camera, {suit}) && camera.eyeZ == 24 && drive == MechDrive::none);
+    camera.eyeX = camera.eyeY = 0;
+
+    auto pane = make(2);
+    pane.kind = 2;
+    for (auto key :
+         {0x97e0ccd4e7e68fe5ull, 0xb14be72d39840fe5ull, 0x96d3e5d8476f30c5ull, 0x38d88c5f4c9f08c5ull}) {
+        pane.model = lib.find(key, 32, 32);
+        assert(pane.model && pane.model->kind == 2);
+        draw(pane);
+        float bottom = 48, top = 0;
+        for (auto &v : batch.vertices) {
+            bottom = std::min(bottom, v.cy + camera.eyeZ);
+            top = std::max(top, v.cy + camera.eyeZ);
+        }
+        assert(bottom == 0 && top == 48);
+    }
+    auto shutter = make(3);
+    shutter.kind = 1;
+    shutter.shutter = true;
+    footprints = {{-16, -80, 6, 0}, {-48, -80, 6, 0}, {16, -80, 6, 0}, {-16, -112, 6, 0, 1}};
+    assert(windowEdges(shutter) == 3);
+    for (auto key : {0x6fbd46fd43f68f19ull, 0x8e0ed7238214630dull, 0xab98aa19a980fb07ull}) {
+        shutter.model = lib.find(key, 32, 32);
+        assert(shutter.model);
+        draw(shutter);
+        for (auto &v : batch.vertices) {
+            assert(std::abs(v.cz - 64) > 11);
+            if (shutter.model->flags & StructureModels::open)
+                assert(v.cy + 24 <= 1.5f || v.cy + 24 >= 40.5f);
+        }
+    }
+    footprints[2] = {-16, -112, 6, 0};
+    assert(windowEdges(shutter) == 5); // South and east faces of a corner.
+    auto grid = make(5);
+    grid.kind = 7;
+    grid.axis = 5;
+    grid.panelEdge = 1;
+    grid.model = lib.find(0x4cbaa7d59e7306fcull, 32, 32);
+    for (int pass = 0; pass < 2; ++pass) {
+        draw(grid);
+        bool west = false, north = false;
+        for (auto &v : batch.vertices) {
+            assert(v.cx <= 0 && v.cz >= 64);
+            west |= v.cx == -16;
+            north |= v.cz == 80;
+        }
+        assert(west && north);
+        grid.model = nullptr;
+    }
+    footprints = {{-16, -80, 2, 0, 0, 32, 32, 4}};
+    assert(windowEdges(shutter) == 8);
+    footprints.clear();
+    assert(!windowEdges(shutter));
+
+    auto sign = make(4);
+    sign.kind = 14;
+    sign.barSign = true;
+    sign.x = sign.doorX = -32;
+    sign.doorY = -96;
+    sign.doorW = 64;
+    footprints = {{-32, -96, 5, 0}, {0, -96, 5, 0}};
+    for (int size : {64, 96}) {
+        art.w = size;
+        art.h = size == 64 ? 32 : 96;
+        sign.y = -64.f - art.h;
+        art.alpha.assign(art.w * art.h, 0);
+        for (unsigned y = art.h - 29; y < art.h - 2; ++y)
+            for (unsigned x = 2; x < 62; ++x)
+                art.alpha[y * art.w + x] = 255;
+        draw(sign);
+        assert(batch.vertices.size() == 6);
+        for (auto &v : batch.vertices)
+            assert(std::abs(v.cz - 63.65f) < .01f && std::abs(v.cx) == 30 && v.cy + 24 >= 15 &&
+                   v.cy + 24 <= 42);
+    }
+    footprints.clear();
+    activeCamera = nullptr;
+    lightWidth = lw;
+    lightHeight = lh;
+    puts("Griddle contents, mech viewpoint, window edges, shutters and bar signs: OK");
+}
+
+static void checkItemLayout() {
+    const auto &lib = StructureModels::library();
+    Camera camera = {512, 384, {true, 0, 0}};
+    activeCamera = &camera;
+    auto lw = lightWidth, lh = lightHeight;
+    lightWidth = lightHeight = 512;
+    Texture art;
+    art.w = art.h = 32;
+    art.alpha.assign(1024, 255);
+    Batch batch = {&art, {}};
+    unsigned char raw[16][stride] = {};
+    auto make = [&](unsigned i, uint64_t hash = 0, unsigned h = 32) {
+        auto icon = raw[i];
+        icon[12] = 2;
+        icon[16] = static_cast<unsigned char>(i + 1);
+        float layer = i == 0 ? 2.8f : 3.f;
+        memcpy(icon + 0x14, &layer, 4);
+        Sprite s = {icon, -16, -80, -4, 0, ~0u, -1};
+        if (hash) {
+            s.model = lib.find(hash, 32, h);
+            assert(s.model);
+            s.kind = s.model->kind;
+        }
+        return s;
+    };
+    const TileOrigins origins = {{0, {-16, -80}}};
+    auto aimAt = [&](const std::vector<Sprite> &scene, const Sprite &item) {
+        float dx = item.slot.x - camera.eyeX, dy = item.slot.y - camera.eyeY;
+        camera.view.yaw = std::atan2(dx, -dy);
+        camera.view.pitch =
+            std::atan2(item.supportZ + item.slot.size * .5f - camera.eyeZ, std::hypot(dx, dy));
+        float depth = 1e30f;
+        AimHit hit;
+        for (auto &s : scene) {
+            batch.vertices.clear();
+            sprite(batch, s, camera);
+            pickTriangles(batch, 0, s, camera, hit, depth);
+        }
+        assert(hit.cid == field<uint64_t>(item.data, 0xc));
+        assert(std::abs(hit.x - item.x - 16) <= 1 && std::abs(hit.y - item.y - 16) <= 1);
+    };
+    for (bool oven : {false, true}) {
+        auto stove = oven ? make(0, 0x3f68878261fcaaa5ull) : make(0, 0xad0180af7be6890aull, 48);
+        stove.stove = true;
+        stove.y -= oven ? 0 : 16;
+        std::vector<Sprite> scene = {stove, make(1)};
+        auto &pot = scene[1];
+        pot.parent = oven ? -1 : 0;
+        raw[1][0x50] = oven ? 0 : 12;
+        pot.x -= 6;
+        pot.y -= oven ? 14 : 16;
+        placeLooseItems(scene, origins, camera);
+        assert(pot.supportZ == 16.75f && pot.slot.x == -6.5f && pot.slot.y == (oven ? -64.f : -59.f));
+        aimAt(scene, pot);
+    }
+    std::vector<Sprite> stack = {make(0), make(1, 0x4cef21844267a5c6ull), make(2)};
+    stack[0].kind = 3;
+    placeOnTables(stack, origins, camera, 0);
+    placeLooseItems(stack, origins, camera);
+    assert(stack[1].supportZ == 12.25f && stack[2].supportZ > 27 && stack[2].supportZ < 28);
+    aimAt(stack, stack[2]);
+    std::vector<Sprite> pile = {make(2), make(1)};
+    placeLooseItems(pile, origins, camera);
+    assert(pile[0].slot.x > pile[1].slot.x + 10 && pile[0].supportZ == 0 && pile[1].supportZ == 0);
+    for (auto &s : pile)
+        aimAt(pile, s);
+    for (unsigned i = 3; i <= 9; ++i)
+        pile.push_back(make(i));
+    placeLooseItems(pile, origins, camera);
+    for (auto &s : pile) {
+        assert(s.supportZ == 0);
+        aimAt(pile, s);
+    }
+    // Test occlusion against the actual open door, casing and crate lid
+    // up close and from oblique angles with both settings of the checkbox.
+    for (auto hash : {0xc4b17f4d8080bcdcull, 0x06b94b32aa3de8d1ull})
+        for (bool turn : {false, true})
+            for (unsigned side = 0; side < 32; ++side) {
+                modelPreference().facePlayer = turn;
+                float angle = side * .39269908f, radius = side < 16 ? 64.f : 32.f;
+                camera.eyeX = camera.playerX = radius * std::sin(angle);
+                camera.eyeY = camera.playerY = -64.f + radius * std::cos(angle);
+                auto storage = make(0, hash, 48);
+                storage.doorX = -16;
+                storage.doorY = -80;
+                storage.doorW = 32;
+                std::vector<Sprite> scene = {storage};
+                for (unsigned i = 1; i <= 12; ++i)
+                    scene.push_back(make(i));
+                placeLooseItems(scene, origins, camera);
+                for (unsigned i = 1; i < scene.size(); ++i) {
+                    auto &item = scene[i];
+                    assert(item.slot.size > 2 && item.supportZ > 0 && item.supportZ + item.slot.size < 31);
+                    aimAt(scene, item);
+                }
+            }
+    modelPreference().facePlayer = false;
+    activeCamera = nullptr;
+    lightWidth = lw;
+    lightHeight = lh;
+    puts("Burners, stacked microwave, separate item targets and open storage from all sides: OK");
+}
+
+static void checkExterior() {
+    Camera camera = {512, 384, {true, 0, 0}};
+    camera.eyeX = 256;
+    camera.eyeY = 192;
+    activeCamera = &camera;
+    Texture art;
+    Batch batch = {&art, {}};
+    unsigned char raw[stride] = {};
+    raw[12] = 3;
+    Sprite tile = {raw, 240, 0, -21, 0, ~0u, -1};
+    tile.level = currentLevel;
+    horizon(batch, {tile}, camera);
+    assert(batch.vertices.empty());
+    auto corridor = tile;
+    corridor.plane = -6;
+    horizon(batch, {tile, corridor}, camera);
+    assert(!batch.vertices.empty());
+    for (const auto &v : batch.vertices)
+        assert(std::abs(v.cx) <= 16 && v.cz == 192);
+    unsigned clouds = 0, stars = 0;
+    for (auto pixel : spacePixels) {
+        if ((pixel & 255) > 25)
+            ++clouds;
+        if ((pixel & 255) > 160)
+            ++stars;
+    }
+    assert(clouds > 10000 && stars > 100);
+    activeCamera = nullptr;
+    puts("Parallax layers and indoor horizon occlusion: OK");
+}
+
 static void checkDoorsAndStairs() {
     using namespace StructureModels;
     const auto &lib = library();
@@ -662,6 +1019,29 @@ static void checkDoorsAndStairs() {
     Batch batch = {&art,{}};
     modelPreference().facePlayer = true;
     auto closed = lib.find(0xdddd3708f8c8a484ull,32,32);
+    Sprite curtain = d;
+    curtain.model = lib.find(0xc9c492bb18fcf1b2ull, 32, 32);
+    assert(curtain.model && curtain.model->kind == 64 && !curtain.model->turnable);
+    curtain.kind = 64;
+    for (bool eastWest : {true, false}) {
+        footprints = eastWest ? std::vector<Footprint>{{-48, -80, 5, 0}, {16, -80, 5, 0}}
+                              : std::vector<Footprint>{{-16, -112, 5, 0}, {-16, -48, 5, 0}};
+        curtain.axis = 0;
+        resolveDoorAxis(curtain);
+        assert(curtain.axis == (eastWest ? 1 : 2));
+        camera.eyeY = 48;
+        batch.vertices.clear();
+        sprite(batch, curtain, camera);
+        float lo = 48, hi = 0, extent = 0;
+        for (auto &v : batch.vertices) {
+            lo = std::min(lo, v.cy + camera.eyeZ);
+            hi = std::max(hi, v.cy + camera.eyeZ);
+            extent = std::max(extent, std::abs(eastWest ? v.cx : v.cz - 112));
+        }
+        assert(lo == 0 && hi == 48 && extent == 16);
+        camera.eyeY = 0;
+    }
+    footprints.clear();
     auto opened = lib.find(0xfe15fda6622becefull,32,32);
     assert(closed && opened && lib.find(0x5199500237854b93ull,32,32));
     assert(opened->flags & StructureModels::open);
@@ -730,17 +1110,51 @@ static void checkDoorsAndStairs() {
     d.model = lib.find(0x38dd21e270a1b2bdull,32,32);
     assert(d.model && d.model->kind==stairs && d.model->facing==2);
     d.kind = stairs;
+    d.axis = d.model->facing;
     d.plane = -6;
     d.level = currentLevel;
     std::vector<Sprite> flight(2,d);
     flight[1].y += 32;
     camera.eyeX = 0;
+    camera.eyeY = -64;
+    stairConnections.clear();
+    placeStairs(flight, camera);
+    assert(!flight[0].flight && !flight[1].flight && camera.eyeZ == 24);
+    camera.eyeY = 0;
+    batch.vertices.clear();
+    sprite(batch, flight[0], camera);
+    assert(!batch.vertices.empty());
+    for (const auto &v : batch.vertices)
+        assert(std::abs(v.cy + camera.eyeZ - .15f) < .01f);
+    Sprite arrow = {raw, -16, -48, -4, 0, ~0u, -1};
+    arrow.stairMarker = true;
+    flight.push_back(arrow);
     for (float y : {-64.f,-48.f,-32.f}) {
         camera.eyeY = y;
+        ++raw[0x50]; // Scrolling changes the view-relative tile, not the connection.
         placeStairs(flight,camera);
+        flight.resize(2);
+        assert(flight[0].flight && flight[1].flight);
         assert(flight[0].stairScale==.5f && flight[1].stairBase==24);
         assert(camera.eyeZ==36.f+(y+64)*.75f);
     }
+    stairConnections.clear();
+    camera.eyeY = 32;
+    camera.eyeZ = 24;
+    camera.view.pitch = -.6f;
+    for (auto &step : flight)
+        ++step.level;
+    placeStairs(flight, camera);
+    batch.vertices.clear();
+    sprite(batch, flight[1], camera);
+    assert(flight[1].flight && !batch.vertices.empty() && camera.eyeZ == 24);
+    float landing = -48.f;
+    for (const auto &v : batch.vertices)
+        landing = std::max(landing, camera.eyeZ + v.cy * std::cos(camera.view.pitch) +
+                                        v.cz * std::sin(camera.view.pitch));
+    assert(std::abs(landing) < .1f);
+    camera.view.pitch = 0;
+    stairConnections.clear();
     for (auto id : {0x779bbe0cd0954ffdull,0x874ad6d4615596a5ull,0x4f1275e21b79920dull}) {
         auto ladder = lib.find(id,32,32);
         assert(ladder && !ladder->turnable);
@@ -756,12 +1170,60 @@ static void checkDoorsAndStairs() {
     puts("Doors, passage picking, four cardinal facings, pipes, stairs and ladders: OK");
 }
 
+static void checkHeldItem() {
+    Texture art;
+    constexpr DWORD tint = 0xff88aaff;
+    for (auto size : {std::pair{480, 480}, {640, 480}, {1280, 720}, {2520, 1080}, {480, 800}}) {
+        float width = float(size.first), height = float(size.second);
+        float unit = std::min(width, height);
+        for (auto shape : {std::pair{32, 32}, {56, 12}, {6, 40}, {9, 8}}) {
+            Batch previous = {&art, {}};
+            for (unsigned padding : {0u, 12u}) {
+                art.w = shape.first + 2 * padding;
+                art.h = shape.second + 3 * padding;
+                art.alpha.assign(art.w * art.h, 8);
+                Batch left = {&art, {}}, right = {&art, {}};
+                heldItem(left, 1, tint, width, height);
+                assert(left.vertices.empty());
+                for (unsigned y = padding; y < art.h - 2 * padding; ++y)
+                    for (unsigned x = padding; x < art.w - padding; ++x)
+                        art.alpha[y * art.w + x] = 255;
+                heldItem(left, 1, tint, width, height);
+                heldItem(right, 2, tint, width, height);
+                assert(left.vertices.size() == 6 && right.vertices.size() == 6);
+                float minX = width, maxX = 0, minY = height, maxY = 0;
+                for (size_t i = 0; i < 6; ++i) {
+                    const auto &p = left.vertices[i], &q = right.vertices[i];
+                    assert(p.color == tint && p.rhw > 0 && p.rhw == q.rhw);
+                    assert(std::abs(p.x + q.x + 1 - width) < .001f && p.y == q.y);
+                    assert(p.x >= 0 && p.x < width * .5f - unit * .05f);
+                    assert(p.y > .56f * height && p.y < .91f * height);
+                    assert(p.u == float(padding) / art.w || p.u == float(art.w - padding) / art.w);
+                    assert(p.v == float(padding) / art.h || p.v == float(art.h - 2 * padding) / art.h);
+                    if (padding)
+                        assert(p.x == previous.vertices[i].x && p.y == previous.vertices[i].y);
+                    minX = std::min(minX, p.x);
+                    maxX = std::max(maxX, p.x);
+                    minY = std::min(minY, p.y);
+                    maxY = std::max(maxY, p.y);
+                }
+                assert(std::max(maxX - minX, maxY - minY) >= unit * .19f);
+                previous = left;
+            }
+        }
+    }
+    puts("Held items: both hands, padding, aspect ratios, tint and HUD clearance: OK");
+}
 int main() {
+    checkHeldItem();
     checkModelPreference();
     checkAimToggle();
     checkStructureLibrary();
     checkTableLayersAndSpeaker();
     checkDoorsAndStairs();
+    checkItemLayout();
+    checkExterior();
+    checkStationFixtures();
     checkCameraMotion();
     checkSpeech();
     checkDirectionalViews();
@@ -1187,8 +1649,7 @@ int main() {
     assert(!batch.vertices.empty());
     for (auto &v : batch.vertices)
         assert(std::abs(v.cy + camera.eyeZ - 1.f) < .01f);
-    // Looking squarely through a glass cell must draw its front once,
-    // rather than stacking its hidden back/top/internal faces over the view.
+    // A run of glass has a near and a far skin, with no internal sides.
     sprite.kind = 6;
     sprite.plane = -5;
     sprite.x = -16;
@@ -1196,11 +1657,21 @@ int main() {
     sprite.appearance = &art;
     batch.texture = &art;
     batch.vertices.clear();
-    footprints.clear();
+    footprints = {{-48, -96, 6, 0}, {16, -96, 6, 0}};
     ::sprite(batch, sprite, camera);
-    assert(batch.vertices.size() == 6);
-    for (auto &v : batch.vertices)
-        assert((v.color >> 24) == unsigned((sprite.color >> 24)*cellGlassOpacity));
+    bool front = false, back = false, floorPane = false, ceilingPane = false;
+    for (auto &v : batch.vertices) {
+        assert(v.cz == 64 || v.cz == 96);
+        float height = v.cy + camera.eyeZ;
+        floorPane |= height > 0 && height < .1f;
+        ceilingPane |= height < 48 && height > 47.9f;
+        if ((v.color >> 24) == unsigned((sprite.color >> 24) * cellGlassOpacity)) {
+            front |= v.cz == 64;
+            back |= v.cz == 96;
+        }
+    }
+    assert(front && back && floorPane && ceilingPane);
+    footprints.clear();
     sprite.kind = 7;
     sprite.axis = 5;
     sprite.panelEdge = 1;

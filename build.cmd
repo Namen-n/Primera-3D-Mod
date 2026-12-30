@@ -17,6 +17,8 @@ if errorlevel 1 exit /b 1
 call %PRIMERA_CXX% /nologo /W4 /O2 /std:c++17 /EHsc /LD /MT probe.cpp volume.cpp first_person.cpp /Fe"%PRIMERA_OUTPUT_DIR%\scene_probe.dll" /Fo"%PRIMERA_OUTPUT_DIR%\\" /link /OUT:"%PRIMERA_OUTPUT_DIR%\scene_probe.dll" "%PRIMERA_OUTPUT_DIR%\views.res" d3d9.lib d3dcompiler.lib user32.lib
 if errorlevel 1 exit /b 1
 call %PRIMERA_CXX% /nologo /W4 /O2 /EHsc /MT launch.cpp /Fe"%PRIMERA_OUTPUT_DIR%\launch.exe" /Fo"%PRIMERA_OUTPUT_DIR%\launch.obj" /link user32.lib
+if errorlevel 1 exit /b 1
+call build-launcher.cmd
 exit /b %errorlevel%
 
 :find_python

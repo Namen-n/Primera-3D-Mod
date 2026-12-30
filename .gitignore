@@ -2,6 +2,12 @@
 /package/
 /publish/
 /research/
+/byond/
+/byond-*/
+/.byond-*/
+*.msi
+*.wixobj
+*.wixpdb
 *.generated.h
 *.generated.bin
 /models/glb/

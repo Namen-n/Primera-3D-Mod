@@ -14,6 +14,7 @@
 namespace {
 std::atomic<bool> enabled = false, locked = false;
 std::atomic<float> yaw = 0, pitch = 0;
+std::atomic<MechDrive> drive = MechDrive::none;
 ULONGLONG lastToggle = 0;
 struct ModelPreference {
     wchar_t file[MAX_PATH] = {};
@@ -194,6 +195,10 @@ bool facingModifierHeld() {
     return (GetAsyncKeyState(VK_MENU) | GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT)) & 0x8000;
 }
 void queueCameraTurn() {
+    // Primera ignores movement lock inside a mech. Alt+arrow would
+    // actually drive it or cancel its strafe mode just by moving the mouse.
+    if (drive != MechDrive::none)
+        return;
     if (!facingPending && !facingTimer && lookWindow && nativeCommandParser && nativeClient.load() &&
         cameraFacing(yaw.load()) != lastFacing && GetTickCount64() >= nextFacingAttempt && !facingModifierHeld())
         facingPending = PostMessageW(lookWindow, facingMessage, 0, 0) != 0;
@@ -201,7 +206,8 @@ void queueCameraTurn() {
 void beginCameraTurn() {
     auto client = nativeClient.load();
     unsigned direction = cameraFacing(yaw.load());
-    if (!client || !nativeCommandParser || facingTimer || direction == lastFacing || facingModifierHeld())
+    if (drive != MechDrive::none || !client || !nativeCommandParser || facingTimer ||
+        direction == lastFacing || facingModifierHeld())
         return;
     // Primera's keyLoop turns in place with Alt + arrow. A press and release
     // in one tick would be invisible to it. Arm cleanup before pressing either key.
@@ -319,11 +325,13 @@ void movementMessage(unsigned key, bool down) {
     sprintf_s(command, "world-key %s vk=%u", down ? "down" : "up", worldKey);
     traceCommand(command, result);
 }
-unsigned cameraMovement(float angle, int forward, int right) {
+unsigned cameraMovement(float angle, int forward, int right, MechDrive mode = MechDrive::none) {
     if (!forward && !right)
         return 0;
     float x = forward * std::sin(angle) + right * std::cos(angle);
     float y = -forward * std::cos(angle) + right * std::sin(angle);
+    if (mode == MechDrive::cardinal)
+        return cameraFacing(std::atan2(x, -y)); // Clarke rejects diagonal steps.
     int sector = (int(std::lround(std::atan2(x, -y) / .7853981634f)) + 8) % 8;
     const unsigned compass[] = {1, 3, 2, 6, 4, 12, 8, 9};
     return compass[sector];
@@ -360,7 +368,7 @@ const char *movementCommand(unsigned direction) {
 void updateWorldMovement() {
     int forward = int(mappedKeys['W']) - int(mappedKeys['S']);
     int right = int(mappedKeys['D']) - int(mappedKeys['A']);
-    unsigned next = cameraMovement(yaw.load(), forward, right);
+    unsigned next = cameraMovement(yaw.load(), forward, right, drive.load());
     bool pressed = !worldMovement && next;
     worldMovement = next;
     if (pressed)
@@ -621,6 +629,12 @@ bool StructureModelsEnabled() {
 bool ModelsFacePlayer() {
     return modelPreference().facePlayer;
 }
+void SetFirstPersonDrive(MechDrive mode) {
+    if (drive.exchange(mode) == mode)
+        return;
+    endCameraTurn();
+    lastFacing = 0;
+}
 void ToggleFirstPerson() {
     auto now = GetTickCount64();
     if (now - lastToggle < 200)
@@ -629,6 +643,7 @@ void ToggleFirstPerson() {
     chatReturn = {};
     consumedTab = false;
     release();
+    SetFirstPersonDrive(MechDrive::none);
     enabled = !enabled.load();
 }
 void SuspendFirstPersonInput() {
@@ -637,6 +652,7 @@ void SuspendFirstPersonInput() {
     mapTarget = nullptr;
     consumedTab = false;
     release();
+    SetFirstPersonDrive(MechDrive::none);
     enabled = false;
 }
 void PublishAim(const AimHit &hit) {
@@ -735,7 +751,7 @@ void HandleFirstPersonMessage(MSG &m) {
             if (parser) {
                 movementTrace("dispatch", command, unsigned(m.wParam));
                 int result = parser(nativeClient.load(), command, 0, 0, 0);
-                if (result)
+                if (result && drive == MechDrive::none)
                     faceAfterStep(unsigned(m.wParam));
                 char detail[120];
                 sprintf_s(detail, "%s result=%d", command, result);

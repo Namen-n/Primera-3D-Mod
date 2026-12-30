@@ -4,6 +4,8 @@ from collections import Counter
 from math import cos, sin, tau
 import struct
 from structure_parts import furniture
+import flora_meshes
+import flag_meshes
 
 WALL, OPEN, GLAZING, TALL = 1, 2, 4, 8
 # x/y/z at four corners (1/64 of a world pixel), UV rectangle, light, opacity.
@@ -95,6 +97,17 @@ class Mesh:
             self.quad((high[0], high[i+2], high[i+1], high[i]), mat)
             self.quad((low[0], low[i], low[i+1], low[i+2]), mat, .58)
 
+    def disk(self,x,y,z,r,depth,mat,sides=10):
+        """A drum on a horizontal axle, with its cap facing the room."""
+        start = len(self.faces)
+        self.drum(0,0,0,r,depth,mat,sides)
+        for i in range(start,len(self.faces)):
+            v = list(FACE.unpack(self.faces[i]))
+            for j in range(0,12,3):
+                u,w,h = v[j:j+3]
+                v[j:j+3] = round(64*x)+u,round(64*y)+h,round(64*z)-w
+            self.faces[i] = FACE.pack(*v)
+
     def legs(self, x, y, height, size=2, shoes=True):
         for dx in (-x, x):
             for dy in (-y, y):
@@ -139,6 +152,14 @@ class Mesh:
 def recipe(path, icon, state):
     parts = path.split('/')[3:]
     root = parts[0] if parts else ''
+    if root == 'kirbyplants': return 'potted'
+    if root in ('banner','ctf_flag'): return 'banner'
+    if parts[:2]==['sign','flag']:
+        return 'folded_flag' if state.startswith('folded_') else 'wall_flag'
+    # Lush expedition samples reuse bushb1 from the jungle flora sheet.
+    if root in ('flora','decoration','expedition_research_source'):
+        style=flora_meshes.rooted_style(icon,state)
+        if style: return style
     if root == 'chair':
         if 'bench' in path: return 'bench'
         if 'sofa' in path or 'pew' in path: return 'sofa'
@@ -166,7 +187,8 @@ def recipe(path, icon, state):
         if 'dogbed' in state or 'mattress' in state or 'nest' in icon: return 'mat'
         return 'gurney' if 'medical_bed' in icon else 'bed'
     if root in ('railing','handrail'): return 'railing'
-    if root in ('fence','barricade','plasticflaps','curtain','mineral_door','billboard'): return 'partition'
+    if root == 'plasticflaps': return 'flaps'
+    if root in ('fence','barricade','curtain','mineral_door','billboard'): return 'partition'
     if root in ('grille','girder','wall_support'): return 'girder' if root != 'grille' else 'grille'
     if root == 'window': return 'window' if 'fulltile' in path or 'smooth_structures' in icon else 'pane'
     if root in ('ladder','hololadder'): return 'ladder'
@@ -194,8 +216,10 @@ def recipe(path, icon, state):
 KINDS = {'plaque':14,'wall_case':14,'lamp':14,'locker':21,'crate':22,'table':3,'glass_table':11,
          'rack':3,'bed':27,'gurney':28,'railing':10,'deck':17,'steps':38,'window':6,'pane':2,
          'grille':7,'sofa':8,'bench':24,'chair':51,'armchair':9,'shuttle':9,'office':51,
-         'wood':51,'stool':51,'bar':51,'shelf':46}
+         'wood':51,'stool':51,'bar':51,'shelf':46,'flaps':64,'potted':67}
 SEATS = {'chair','wood','armchair','shuttle','office','bar','stool','bench','sofa'}
+KINDS['wall_flag']=14
+KINDS.update(dict.fromkeys(flora_meshes.ROOTED | {'banner','folded_flag'},67))
 
 
 def railing(m, state, direction):
@@ -241,7 +265,19 @@ def build_mesh(style, image, state, opened=False, direction=0):
     l,t,r,b = m.bounds
     w, h = r-l, b-t
     flags = OPEN if opened else 0
-    if style in ('chair','wood','armchair','office','shuttle'):
+    if style=='potted':
+        flora_meshes.potted(m,state)
+    elif style=='wall_flag':
+        flags |= WALL
+        flag_meshes.wall_flag(m)
+    elif style=='banner':
+        flag_meshes.banner(m,state)
+    elif style=='folded_flag':
+        flag_meshes.folded(m)
+    elif style in flora_meshes.ROOTED:
+        # Large jungle bushes centre their 64px frame on the turf.
+        flora_meshes.rooted(m,style,state)
+    elif style in ('chair','wood','armchair','office','shuttle'):
         padded = style in ('armchair','office','shuttle')
         width = 18 if padded else 16
         if style == 'office':
@@ -341,7 +377,7 @@ def build_mesh(style, image, state, opened=False, direction=0):
         railing(m,state,direction)
     elif style in ('window','pane','grille'):
         flags |= GLAZING
-        z = 26 if style == 'pane' else 25 if style == 'grille' else 48
+        z = 25 if style == 'grille' else 48
         planes = (15,) if style=='pane' else (0,) if style=='grille' else (-14.9,14.9)
         for y in planes:
             if style=='grille':
@@ -369,16 +405,32 @@ def build_mesh(style, image, state, opened=False, direction=0):
         if down:
             for x in (-11,11): box(x,9,0,2,14,.9,'frame')
             for y in (3,15): box(0,y,0,21,2,.9,'frame')
-    elif style in ('girder','doorframe'):
-        x = 11 if style=='girder' else 14
+    elif style == 'girder':
+        # Rolled I-section with a continuous web, flanges and bolted end plates.
+        box(0,0,2,14,2,44,'frame',front='body')
         for side in (-1,1):
-            box(side*x,0,0,2.5,3,48,'frame',front='light')
-        if style == 'doorframe':
-            box(0,0,41,26,4,7,'body',front='art')
-            box(-11,0,18,4,4,8,'accent')
-        else:
-            for z in range(3,48,11):
-                box(0,0,z,x*2,2,1.6,'light')
+            box(side*8,0,2,2,13,44,'body',front='light',top='metal')
+            for face in (-1,1):
+                box(side*6.5,face*1.5,2,1,1,44,'dark')
+        for z in (0,46):
+            box(0,0,z,23,18,2,'frame',front='body',top='light')
+            for x in (-4.5,4.5):
+                for y in (-6,6):
+                    m.drum(x,y,2 if z==0 else 45,1.15,1,'metal',6)
+    elif style == 'doorframe':
+        for side in (-1,1):
+            box(side*14,0,0,2.5,3,48,'frame',front='light')
+        box(0,0,41,26,4,7,'body',front='art')
+        box(-11,0,18,4,4,8,'accent')
+    elif style == 'flaps':
+        # Suspended PVC leaves. Preserve the native vis_overlay opacity,
+        # including the more transparent kitchen variant.
+        box(0,0,45,32,2.5,3,'frame',front=m.region((0,0,32,3),'metal'))
+        for x in (-15.5,15.5):
+            box(x,0,0,1,2,45,'frame')
+        for i in range(5):
+            y = .32 if i%2 else -.32
+            m.panel(-12+i*6,y,.25,6,44.75,((1+i*6)/32,3/32,(7+i*6)/32,1))
     elif style == 'steps':
         small = state=='iron' and m.h>32
         if small: flags |= TALL

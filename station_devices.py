@@ -144,7 +144,7 @@ def equipment(path,icon,state):
 def runtime_states(style,state,states):
     if style=='binder': return ['binder1','binder2']
     if style=='grill': return ['grill','grill_on']
-    if style=='griddle': return [k for k in states if re.fullmatch('griddle[123]_(on|off)',k)]
+    if style=='griddle': return [k for k in states if re.fullmatch('griddle([123]|stand)_(on|off)',k)]
     if style=='radar': return ['radar_on','radar_off']
     if style=='compact_core': return ['core_open','core_normal','core_quiet','core_overdrive']
     if style=='portal': return ['portal-open']

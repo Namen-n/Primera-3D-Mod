@@ -28,6 +28,21 @@ ROOT = Path(__file__).resolve().parent
 
 
 class ToolTests(unittest.TestCase):
+    def test_girder_and_pane(self):
+        tex = Image.new('RGBA',(32,32),(100,123,156,255))
+        def parts(style):
+            mesh,_ = build_mesh(style,tex,style)
+            for face in mesh.faces:
+                packed = FACE.unpack(face)
+                yield [set(value/64 for value in packed[i:12:3]) for i in range(3)]
+        girder = list(parts('girder'))
+        # Continuous web between the two flanges, no intermediate rungs.
+        self.assertTrue(any(x=={-7,7} and y=={1} and z=={2,46} for x,y,z in girder))
+        self.assertFalse(any(len(z)==1 and 4 < min(z) < 44 for x,y,z in girder))
+        for style in ('girder','pane'):
+            heights = set().union(*(z for x,y,z in parts(style)))
+            self.assertEqual((min(heights),max(heights)),(0,48))
+
     def test_machinery_bodies_and_glass(self):
         rows = json.loads((ROOT/'models/machinery.json').read_text(encoding='utf-8'))['machinery']
         for path, row in rows.items():
@@ -53,6 +68,167 @@ class ToolTests(unittest.TestCase):
             record = FACE.unpack(face)
             self.assertEqual(set(record[1:12:3]),{0})
             self.assertLessEqual(record[-1],136)
+
+    def test_facility_meshes_and_bindings(self):
+        from facility_meshes import SHEETS, LARGE, STYLES, FIXED, facility_mesh
+        from research_meshes import TALL_BODIES
+        from compile_machinery import can_turn
+        from structure_meshes import TALL
+        rows = json.loads((ROOT/'models/machinery.json').read_text(encoding='utf8'))['machinery']
+        seen = set()
+        for path,row in rows.items():
+            style=recipe(path,row)
+            if style not in STYLES: continue
+            stem,state=Path(row[0]).stem,row[1]
+            if (stem,state) in seen: continue
+            seen.add((stem,state))
+            size=(96,96) if style in LARGE else (32,48 if style in ('law_rack','stove','trade_terminal') else 32)
+            if style in TALL_BODIES: size=(32,64)
+            if style=='normandy': size=(64,64)
+            mesh,flags=facility_mesh(Image.new('RGBA',size,(40,80,110,255)),style,state)
+            self.assertEqual(bool(flags & TALL),size[1] in (48,64))
+            if style in FIXED:
+                self.assertFalse(can_turn(path.split('/')[3],style,55,size[0]))
+            faces=list(map(FACE.unpack,mesh.faces))
+            z=[v for f in faces for v in f[2:12:3]]
+            self.assertEqual(min(z),0,style)
+            self.assertLessEqual(max(z),48*64,style)
+            self.assertTrue(all(f[12:16]!=(0,0,65535,65535) for f in faces),style)
+            self.assertGreater(len(faces),12,style)
+            glb(mesh,path)
+        self.assertEqual(seen,{(stem,state) for stem,states in SHEETS.items() for state in states})
+        self.assertEqual(variants('core','fusion_core',[],{'core','core_normal','core_normal_glow'}),
+                         ['core','core_normal'])
+        self.assertEqual(variants('sheater-off','radiator',[],{'sheater-off','sheater-heat','sheater-heat-beaker'}),
+                         ['sheater-off','sheater-heat'])
+        self.assertEqual(recipe('/obj/machinery/exodrone_launcher',rows['/obj/machinery/exodrone_launcher']),'dish')
+        self.assertEqual(recipe('/obj/machinery/telecomms/broadcaster',rows['/obj/machinery/telecomms/broadcaster']),'dish')
+
+    def test_engineering_bodies(self):
+        from facility_meshes import facility_mesh, FLOOR
+        for state,style,phase,layer in [
+            ('emitter','emitter','emitter_open','emitter_overlay'),
+            ('shield_wall_gen','field_pylon','shield_wall_gen_on','shieldgen_wires'),
+            ('battery_port','battery_socket','battery_port-o','bp-c'),
+            ('ai-slipper0','foam_jet','ai-slipper1','pressureplate'),
+        ]:
+            self.assertEqual(variants(state,style,[],{state,phase,layer}),[state,phase])
+        tex = Image.new('RGBA',(32,32),(40,80,110,255))
+        self.assertIn('foam_jet',FLOOR)
+        jet,_ = facility_mesh(tex,'foam_jet','ai-slipper1')
+        self.assertLessEqual(max(max(f[2:12:3]) for f in map(FACE.unpack,jet.faces)),2*64)
+        self.assertEqual(variants('growing_vat','culture_vat',[],
+                                  {'growing_vat','growing_vat_emagged','growing_vat_reagent','growing_vat_on'}),
+                         ['growing_vat','growing_vat_emagged'])
+        self.assertEqual(variants('grinder','gibber',[],{'grinder','grinder_open','grinder_jaws_active'}),
+                         ['grinder','grinder_open'])
+
+    def test_research_machines(self):
+        from facility_meshes import facility_mesh
+        def height(style,state,top):
+            tex = Image.new('RGBA',(32,64))
+            tex.paste((30,65,98,255),(1,top,31,63))
+            mesh,_ = facility_mesh(tex,style,state)
+            glb(mesh,state)
+            return max(max(f[2:12:3]) for f in map(FACE.unpack,mesh.faces))/64
+        for style,name in [('bci_chamber','bci_implanter'),('mod_chamber','mod_installer')]:
+            self.assertEqual(height(style,name+'_raising',27)-height(style,name,33),6)
+        self.assertGreater(height('scan_tube','tube_open',2)-height('scan_tube','tube_on',36),25)
+        for state,style,phase,layer in [
+            ('analyser','artifact_reader','analyser_alert','analyser_screen'),
+            ('harvester','collector','harvester_loaded','harvester_dome'),
+            ('tank_compressor-open','tank_compressor','tank_compressor-closed','tank_compressor-pipe'),
+        ]:
+            self.assertEqual(variants(state,style,[],{state,phase,layer}),[state,phase])
+
+    def test_service_machines(self):
+        from facility_meshes import facility_mesh
+        for state,style,phase,layer in [
+            ('flatpacker','flatpacker','flatpacker_o','flatpacker_bar'),
+            ('teg','thermoelectric','teg-broken','teg-op1'),
+            ('terminal','trade_terminal',None,'terminal_screen'),
+            ('camera','studio_camera',None,'camera_on'),
+            ('industrial','loader_storage',None,'industrial_open'),
+        ]:
+            self.assertEqual(variants(state,style,[],{state,phase,layer}),[state,phase] if phase else [state])
+        # The exposed bay grows as individual slats disappear, in either direction.
+        def shutter(state,bottom):
+            tex=Image.new('RGBA',(64,64),(3,3,3,255))
+            tex.paste((128,140,170,255),(4,0,31,bottom))
+            mesh,_=facility_mesh(tex,'normandy',state)
+            glb(mesh,state)
+            return len(mesh.faces)
+        self.assertLess(shutter('open',20),shutter('Up',40))
+        self.assertLess(shutter('Down',40),shutter('closed_active',63))
+        self.assertEqual(shutter('Up',40),shutter('Down',40))
+
+    def test_potted_plants(self):
+        from flora_meshes import potted_items
+        from structure_meshes import recipe as shape
+        tex = Image.new('RGBA',(32,32),(32,145,45,255))
+        states=set()
+        for path,(icon,state,_) in potted_items().items():
+            self.assertEqual(shape(path,icon,state),'potted')
+            states.add(state)
+            mesh,flags=build_mesh('potted',tex,state)
+            self.assertFalse(flags)
+            faces=list(map(FACE.unpack,mesh.faces))
+            for i in range(3):
+                axis=[n/64 for f in faces for n in f[i:12:3]]
+                self.assertGreater(max(axis)-min(axis),7,state)
+                if i==2:
+                    self.assertEqual(min(axis),0,state)
+                    self.assertLess(max(axis),36,state)
+            glb(mesh,path)
+        self.assertEqual(states,{f'plant-{i:02d}' for i in range(1,30)} | {'applebush','potty','fern'})
+
+    def test_plant_variants_and_harvest(self):
+        from compile_structures import variants as frames
+        from structure_meshes import recipe as shape
+        states=['flower1','flower2','flower2p','flower2e','flowerpod2','flower']
+        self.assertEqual(list(frames('ash_plant','flower1','flower',states)),
+                         [('flower1',False),('flower2',False),('flower2p',False)])
+        tex=Image.new('RGBA',(32,32),(30,115,43,255))
+        tex.putpixel((4,5),(250,70,30,255))
+        tex.putpixel((25,23),(90,120,250,255))
+        for family in ('flora','decoration'):
+            path='/obj/structure/'+family+'/bush/flowers_br'
+            self.assertEqual(shape(path,'icons/obj/fluff/flora/ausflora.dmi','brflowers_1'),'flowerbed')
+        for path in ('flora/bush/jungle/b','decoration/bush/jungle/b','expedition_research_source'):
+            self.assertEqual(shape('/obj/structure/'+path,'icons/obj/fluff/flora/jungleflora.dmi','bushb1'),'shrub')
+        mesh,_=build_mesh('flowerbed',tex,'brflowers_1')
+        used={f[12:16] for f in map(FACE.unpack,mesh.faces)}
+        for xy in ((4,5),(25,23)):
+            self.assertIn(tuple(round(c*65535) for c in mesh.sample(*xy)),used)
+        def height(state):
+            model,_=build_mesh('ash_plant',tex,state)
+            return max(max(f[2:12:3]) for f in map(FACE.unpack,model.faces))
+        self.assertLess(height('flower2p'),height('flower2'))
+
+    def test_flag_mounts_and_folds(self):
+        from structure_meshes import WALL, recipe as shape
+        from compile_structures import variants as frames
+        tex=Image.new('RGBA',(32,32))
+        tex.paste((10,100,215,255),(2,6,30,26))
+        self.assertEqual(shape('/obj/structure/sign/flag/ssc','flags.dmi','flag_ssc'),'wall_flag')
+        self.assertEqual(shape('/obj/item/sign/flag/ssc','flags.dmi','folded_ssc'),'folded_flag')
+        self.assertEqual(shape('/obj/structure/sign/logo','signs.dmi','nt'),'plaque')
+        wall,flags=build_mesh('wall_flag',tex,'flag_ssc')
+        self.assertEqual(flags,WALL)
+        cloth=[f for f in map(FACE.unpack,wall.faces) if f[12]!=f[14]]
+        self.assertGreater(len({v for f in cloth for v in f[1:12:3]}),10)
+        self.assertTrue(all(min(f[1:12:3])>0 and max(f[2:12:3])<=0 for f in cloth))
+        cloth_states={'banner','banner_rolled','fire','fire_rolled'}
+        self.assertEqual(list(frames('banner','banner','',cloth_states)),
+                         [('banner',False),('banner_rolled',False)])
+        for style,state in [('folded_flag','folded_ssc'),('banner','banner'),('banner','banner_rolled')]:
+            model,flags=build_mesh(style,tex,state)
+            z=[v/64 for f in map(FACE.unpack,model.faces) for v in f[2:12:3]]
+            self.assertEqual(min(z),0)
+            self.assertFalse(flags)
+            if style=='folded_flag': self.assertLess(max(z),3)
+            else: self.assertGreater(max(z),30)
+            glb(model,state)
 
     def test_tabletop_and_rail_footprints(self):
         from compile_structures import rail_facing
@@ -141,11 +317,16 @@ class ToolTests(unittest.TestCase):
             self.assertIn('README.md', manifest)
             for name in ('compile_views.py', 'directional_views.h', 'views-resource.cmd', 'views.rc',
                          'Play-Primera3D.ps1', 'ss13_3d.ico', 'ASSET_CREDITS.txt', 'models/primera.json',
+                         'Launcher.cs', 'Launcher.xaml', 'Skyline.cs', 'LauncherTests.cs', 'build-launcher.cmd', 'Installer.wxs',
                          'structure_meshes.py','structure_models.h','structure_parts.py','structure_glb.py',
                          'compile_machinery.py','machinery_meshes.py','models/machinery.json',
-                         'station_devices.py','door_meshes.py'):
+                         'station_devices.py','facility_meshes.py','process_meshes.py','door_meshes.py',
+                         'industrial_meshes.py','research_meshes.py','service_meshes.py',
+                         'flora_meshes.py','flag_meshes.py'):
                 self.assertIn(name, manifest)
             self.assertNotIn('servers.txt', manifest)
+            self.assertNotIn('byond-path.txt', manifest)
+            self.assertNotIn('Start-LocalServer.cmd', manifest)
             self.assertNotIn('structure-models.ini', manifest)
             self.assertNotIn('server/native_3d_controls.dm', manifest)
             self.assertIn('AUTHORS.md', manifest)

@@ -18,6 +18,9 @@ from asset_utils import default_assets_root, fingerprint
 from structure_meshes import FACE, HINT, KINDS, SEATS, build_mesh, recipe
 from structure_glb import glb
 from compile_machinery import compile_machinery
+from facility_meshes import REPLICAS
+from flora_meshes import potted_items
+from flag_meshes import flag_items
 
 
 def read_sheet(path):
@@ -46,6 +49,14 @@ def variants(style, state, base, states):
     # Do not scan unrelated states on mixed sheets (e.g. toppled item chairs).
     if state or '' in states:
         yield state, style in ('crate','locker') and state.endswith('open')
+    if style in ('ash_plant','mushrooms') and base:
+        # Lavaland chooses a numbered body on spawn and appends p on harvest.
+        # Exclude loose produce and the emissive-only e variants.
+        for other in states:
+            if other!=state and re.fullmatch(re.escape(base)+r'[1-4]p?',other):
+                yield other,False
+    if style=='banner' and state+'_rolled' in states:
+        yield state+'_rolled',False
     if style in ('table','glass_table','girder','window','deck','block','rack','grille','mat','partition'):
         prefix = base or re.sub(r'-\d+$','',state)
         for other in states:
@@ -89,7 +100,15 @@ def compile_structures(root, output=HERE, export=True):
     shared = set(catalog['shared'])
     sheets = defaultdict(lambda: defaultdict(list))
     records = {}
-    for path, (icon,state,base,*_) in catalog['structures'].items():
+    replicas = {}
+    items = potted_items() | flag_items()
+    for path, (icon,state,base,*_) in (catalog['structures'] | items).items():
+        # These stationary replicas use precisely the machine's body. Use
+        # the same mesh for both catalogues and bind that frame only once.
+        if (icon,state) in REPLICAS and path.startswith(('/obj/structure/showcase/machinery/tv',
+                                                         '/obj/structure/spawner/syndicate')):
+            replicas[path] = REPLICAS[icon,state]
+            continue
         style = recipe(path,icon,state)
         records[path] = {'shape':style,'status':'no_frame','model':None}
         if icon:
@@ -176,7 +195,18 @@ def compile_structures(root, output=HERE, export=True):
         records[path]['status'] = ('bound' if valid == len(keys) else 'partial' if valid else 'shared')
     if not matches:
         raise ValueError('No usable structure frames')
-    machines = compile_machinery(root,output,export,matches.keys() | protected,read_sheet,write_if_changed)
+    machine_index = {}
+    machines = compile_machinery(root,output,export,matches.keys() | protected,read_sheet,write_if_changed,
+                                 records_out=machine_index)
+    for path,owner in replicas.items():
+        entry = machine_index[owner]
+        if not entry['model'] or entry['status']!='bound':
+            raise ValueError(f'Unbound machine replica: {path}')
+        records[path] = entry.copy()
+        filename = entry['model']
+        if export:
+            write_if_changed(output/'models'/filename,(output/'models/machines'/filename).read_bytes())
+        exported.add(filename)
     index,geometry = bytearray(),bytearray()
     for frame in sorted(matches.keys() | machines.keys()):
         key,w,h = frame
@@ -197,7 +227,9 @@ def compile_structures(root, output=HERE, export=True):
               'frames':len(matches),'ambiguous_frames':len(conflicts),
               'status':dict(Counter(row['status'] for row in records.values()))}
     if export:
-        manifest = {'summary':report,'structures':records}
+        # Keep the DM structure snapshot separate from the allowlisted world items.
+        manifest = {'summary':report,'items':{path:records[path] for path in items},
+                    'structures':{path:records[path] for path in catalog['structures']}}
         write_if_changed(output/'models/index.json',
                          (json.dumps(manifest,ensure_ascii=False,indent=2)+'\n').encode('utf-8'))
     print('Structure library:',report)

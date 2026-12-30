@@ -226,6 +226,14 @@ struct Sprite {
     Texture *viewAppearance = nullptr;
     const StructureModels::Hint *model = nullptr;
     float modelX = 0, modelY = 0;
+    unsigned char mech = 0; // 1 empty, 2 occupied, 3 occupied Clarke
+    bool griddle = false, barSign = false, shutter = false;
+    float cookingX = 0, cookingY = 0, cookingSize = 0;
+    bool stove = false, stairMarker = false, flight = false;
+    struct {
+        float x = 0, y = 0, rightX = 0, rightY = 0, size = 0;
+        float lean = 0;
+    } slot = {};
 };
 struct PixelPoint {
     int16_t x, y;
@@ -300,8 +308,45 @@ struct Footprint {
     unsigned char kind, axis;
     int level = 0;
     float w = 32, h = 32;
+    unsigned char panelEdge = 0;
 };
 static std::vector<Footprint> footprints;
+// DMI order S, N, E, W. Use the very same perimeter for the glass
+// and its rolling shutters, including L-shaped and multi-tile runs.
+constexpr int edgeX[] = {0, 0, 1, -1}, edgeY[] = {1, -1, 0, 0};
+constexpr unsigned char plasticFlaps = 64;
+static unsigned windowEdges(const Sprite &s) {
+    float x = s.doorW ? s.doorX : s.x, y = s.doorW ? s.doorY : s.y;
+    unsigned sides = 15, thin = 0;
+    bool cell = s.kind == 6;
+    for (const auto &f : footprints) {
+        if (s.level != f.level || (f.kind != 6 && f.kind != 5 && f.kind != 2))
+            continue;
+        float dx = f.x - x, dy = f.y - y;
+        if (std::abs(dx) < 1 && std::abs(dy) < 1) {
+            cell |= f.kind == 6;
+            if (f.kind == 2 && f.panelEdge >= 1 && f.panelEdge <= 4)
+                thin |= 1u << (f.panelEdge - 1);
+        } else if (f.kind != 2) {
+            if (std::abs(dx) < 1 && std::abs(std::abs(dy) - 32) < 1)
+                sides &= ~(dy > 0 ? 1u : 2u);
+            if (std::abs(dy) < 1 && std::abs(std::abs(dx) - 32) < 1)
+                sides &= ~(dx > 0 ? 4u : 8u);
+        }
+    }
+    if (!cell)
+        return thin;
+    if (s.shutter) {
+        if (sides == 15)
+            return s.axis == 2 ? 12 : 3;
+        // Leave the end cap of a straight run glazed.
+        if ((sides & 3) == 3)
+            return 3;
+        if ((sides & 12) == 12)
+            return 12;
+    }
+    return sides;
+}
 static std::vector<const Sprite *> seating;
 struct DoorAxis {
     unsigned char axis = 1, confidence = 0;
@@ -339,7 +384,8 @@ static void resolveDoorAxis(Sprite &s) {
             choice.confidence = x == y ? 0 : static_cast<unsigned char>(std::max(x,y));
         }
     }
-    if (cid && field<uint32_t>(s.data, 0xc) == 2 && s.plane == -4) {
+    // Primera can reuse a vis_overlay for several plastic curtains.
+    if (cid && s.kind != plasticFlaps && field<uint32_t>(s.data, 0xc) == 2 && s.plane == -4) {
         auto &saved = doorAxes[cid];
         if (choice.confidence == 10 || choice.confidence > saved.confidence)
             saved = choice;
@@ -582,7 +628,7 @@ static Texture *texture(IDirect3DDevice9 *device, void *icons, NativePixels pixe
         t.kind = bench->kind;
         t.axis = bench->axis;
     }
-    if (t.kind == 25 || t.kind == 45 || t.kind == 14 || t.kind == 36 || t.kind == 52) {
+    if (t.kind == 25 || t.kind == 45 || t.kind == 14 || t.kind == 36 || t.kind == 52 || t.kind == 63) {
         auto front = std::lower_bound(std::begin(computerFrontHints), std::end(computerFrontHints), hash,
                                       [](const ComputerFrontHint &a, uint64_t b) { return a.hash < b; });
         if (front != std::end(computerFrontHints) && front->hash == hash) {
@@ -652,7 +698,10 @@ static void assembleAppearances(IDirect3DDevice9 *device, void *icons, NativePix
     }
     for (unsigned i = 0; i < sprites.size(); ++i) {
         auto &s = sprites[i];
-        if (s.plane != -4 && s.plane != -3 && s.plane != -2 && s.plane != 4 && s.plane != 5)
+        // A shared vis_overlay can draw identical sets of flaps on multiple
+        // tiles. Each instance has its own opening and supporting walls.
+        if (s.kind == plasticFlaps ||
+            (s.plane != -4 && s.plane != -3 && s.plane != -2 && s.plane != 4 && s.plane != 5))
             continue;
         uint64_t cid = field<uint64_t>(s.data, 0xc);
         if (!cid)
@@ -694,7 +743,7 @@ static void assembleAppearances(IDirect3DDevice9 *device, void *icons, NativePix
             if (!t)
                 continue;
             ++valid;
-            if ((t->kind == 14 || t->kind == 36) && !t->nativeArt.empty())
+            if ((t->kind == 14 || t->kind == 36 || t->kind == 63) && !t->nativeArt.empty())
                 wallFront = true;
             if (billboard && t->directions && !s.kind) {
                 // A symmetric layer can use an unambiguous sibling's direction.
@@ -861,8 +910,24 @@ static void assembleAppearances(IDirect3DDevice9 *device, void *icons, NativePix
             if (StructureModels::prefer(layer.model, owner ? owner->model : nullptr))
                 owner = &layer;
         }
-        if (actor && kind == 30 && std::any_of(entries.begin(),entries.end(),
-                                               [&](unsigned i) { return sprites[i].kind == 0; })) {
+        for (auto index : entries) {
+            const auto &layer = sprites[index];
+            base.mech = std::max(base.mech, layer.mech);
+            base.griddle |= layer.griddle;
+            base.stove |= layer.stove;
+            base.stairMarker |= layer.stairMarker;
+            base.barSign |= layer.barSign;
+            base.shutter |= layer.shutter;
+        }
+        if (base.mech) {
+            base.kind = 0;
+            base.model = nullptr;
+        } else if (base.barSign) {
+            base.kind = 14;
+            base.model = nullptr;
+        } else if (actor && kind == 30 && std::any_of(entries.begin(), entries.end(), [&](unsigned i) {
+                       return sprites[i].kind == 0;
+                   })) {
             // A speech bubble must not reclassify its speaker as a status icon.
             base.kind = 0;
         } else if (owner) {
@@ -1034,6 +1099,39 @@ struct Camera {
                 v};
     }
 };
+// A seated pilot disappears from the map. Only an occupied chassis in
+// the centre of the view can take the place of the local mob.
+static uint64_t locateViewer(Camera &camera, const std::vector<Sprite> &sprites) {
+    const float cx = camera.width * .5f, cy = camera.height * .5f;
+    camera.eyeX = cx;
+    camera.eyeY = cy;
+    camera.eyeZ = 24;
+    float best = 32.f * 32.f;
+    uint64_t viewer = 0;
+    MechDrive mode = MechDrive::none;
+    for (const auto &s : sprites) {
+        if (s.plane != -4 || s.level != currentLevel || !s.anchor.icon || !(s.color >> 24))
+            continue;
+        bool mech = camera.view.enabled && s.mech >= 2;
+        if (!mech && field<uint32_t>(s.data, 0xc) != 1)
+            continue;
+        float x = s.anchor.cx(), y = mech ? s.anchor.y + s.anchor.height() - 16 : s.anchor.cy();
+        float dist = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+        // A visible player on the same tile wins a tie with another
+        // player's vehicle. A neighbouring mech must never steal the view.
+        bool preferMob = !mech && mode != MechDrive::none;
+        if ((mech && dist > 8.f * 8.f) || dist > best || (dist == best && !preferMob))
+            continue;
+        best = dist;
+        viewer = field<uint64_t>(s.data, 0xc);
+        camera.eyeX = x;
+        camera.eyeY = y;
+        camera.eyeZ = mech ? 32.f : 24.f;
+        mode = !mech ? MechDrive::none : s.mech == 3 ? MechDrive::cardinal : MechDrive::standard;
+    }
+    SetFirstPersonDrive(mode);
+    return viewer;
+}
 // BYOND scrolls the map under the player. Measure motion relative to a
 // stationary turf shared by both frames, even when the eye stays centred.
 struct CameraMotion {
@@ -1118,7 +1216,10 @@ static void pickTriangles(const Batch &batch, size_t first, const Sprite &s, con
             continue;
         float wa = ((b.y - c.y) * (px - c.x) + (c.x - b.x) * (py - c.y)) / determinant;
         float wb = ((c.y - a.y) * (px - c.x) + (a.x - c.x) * (py - c.y)) / determinant, wc = 1 - wa - wb;
-        if (wa < 0 || wb < 0 || wc < 0)
+        // The centre of an item often falls exactly on the two triangles'
+        // shared diagonal. Roundoff must not reject both halves of the quad.
+        constexpr float edgeTolerance = 1e-5f;
+        if (wa < -edgeTolerance || wb < -edgeTolerance || wc < -edgeTolerance)
             continue;
         float inverse = wa * a.rhw + wb * b.rhw + wc * c.rhw;
         if (inverse <= 0)
@@ -1227,25 +1328,131 @@ static void quad(Batch &batch, const Vertex &a, const Vertex &b, const Vertex &c
     }
     batch.vertices.insert(batch.vertices.end(), {map(a), map(b), map(c), map(a), map(c), map(d)});
 }
+// Hand artwork comes from the selected HUD slot. Fit its visible pixels in
+// render-target space so changes in FOV, canvas padding or aspect cannot
+// push the grip off screen. Leave the centre and bottom HUD row clear.
+static void heldItem(Batch &hand, unsigned side, DWORD color, float width, float height) {
+    const Texture &art = *hand.texture;
+    if (!side || (color >> 24) <= 8 || art.alpha.size() != size_t(art.w) * art.h)
+        return;
+    unsigned left = art.w, top = art.h, right = 0, bottom = 0;
+    for (unsigned y = 0; y < art.h; ++y)
+        for (unsigned x = 0; x < art.w; ++x)
+            if (art.alpha[y * art.w + x] > 8) {
+                left = std::min(left, x);
+                top = std::min(top, y);
+                right = std::max(right, x + 1);
+                bottom = std::max(bottom, y + 1);
+            }
+    if (left >= right || top >= bottom)
+        return;
+
+    // Tilt inward and foreshorten the far end. Preserve the same scale on
+    // both axes and limit magnification of very small icons.
+    const float w = float(right - left), h = float(bottom - top);
+    const float unit = std::min(width, height);
+    const float inward = side == 1 ? 1.f : -1.f;
+    auto corner = [&](unsigned x, unsigned y) {
+        float dx = float(x - left) - w * .5f, dy = float(y - top) - h * .5f;
+        float inverse = 1.f / (1.f + .22f * dx / std::max(w, h));
+        return Vertex{inward * (.924f * dx + .383f * dy) * inverse,
+                      (.924f * dy - .383f * dx) * inverse, 0.f, inverse,
+                      color, float(x) / art.w, float(y) / art.h};
+    };
+    Vertex corners[] = {corner(left, top), corner(right, top), corner(right, bottom), corner(left, bottom)};
+    float x0 = corners[0].x, x1 = x0, y0 = corners[0].y, y1 = y0;
+    for (const auto &p : corners) {
+        x0 = std::min(x0, p.x);
+        x1 = std::max(x1, p.x);
+        y0 = std::min(y0, p.y);
+        y1 = std::max(y1, p.y);
+    }
+    float scale = unit * std::min({.35f / (x1 - x0), .32f / (y1 - y0), .02f});
+    for (auto &p : corners) {
+        p.x = width * .5f - inward * unit * .235f + (p.x - (x0 + x1) * .5f) * scale - .5f;
+        p.y = height * .90f + (p.y - y1) * scale - .5f;
+    }
+    quad(hand, corners[0], corners[1], corners[2], corners[3]);
+}
 using TileOrigins = std::unordered_map<int, std::pair<float, float>>;
+static unsigned cardinalFacing(float dx, float dy, unsigned original);
+static unsigned modelFacing(const Sprite &s, const Camera &camera, float cx, float cy) {
+    unsigned facing = s.model ? s.model->facing : 1;
+    if (s.model && s.model->turnable && ModelsFacePlayer())
+        return cardinalFacing(camera.playerX - cx, camera.playerY - cy, facing);
+    return facing >= 1 && facing <= 4 ? facing : 1;
+}
+static uint64_t tileKey(const Sprite &s) {
+    auto icon = s.anchor.icon ? s.anchor.icon : s.data;
+    return (uint64_t(uint32_t(s.level)) << 32) | field<uint32_t>(icon, 0x50);
+}
+static void placeGriddleItems(std::vector<Sprite> &sprites, const Camera &camera) {
+    for (const auto &stove : sprites) {
+        if (!stove.griddle || stove.plane != -4 || !(stove.color >> 24))
+            continue;
+        auto base = stove.anchor.icon ? stove.anchor.icon : stove.data;
+        uint64_t cid = field<uint64_t>(base, 0xc);
+        std::vector<Sprite *> items;
+        for (auto &item : sprites) {
+            if (item.plane != stove.plane || item.level != stove.level || !(item.color >> 24) ||
+                item.griddle || item.mech || field<uint32_t>(item.data, 0xc) != 2 ||
+                field<uint64_t>(item.data, 0xc) == cid)
+                continue;
+            // vis_contents inherits the plane, but retains the item's own Cid.
+            // Some scenes flatten the hierarchy to separate map icons.
+            bool child = false;
+            for (int i = item.parent; i >= 0; i = sprites[i].parent)
+                if (field<uint64_t>(sprites[i].data, 0xc) == cid) {
+                    child = true;
+                    break;
+                }
+            auto icon = item.anchor.icon ? item.anchor.icon : item.data;
+            if (!child && (item.kind || field<uint32_t>(icon, 0x50) != field<uint32_t>(base, 0x50) ||
+                           field<float>(icon, 0x14) <= field<float>(base, 0x14)))
+                continue;
+            items.push_back(&item);
+        }
+        if (items.empty())
+            continue;
+        std::sort(items.begin(), items.end(), [](const Sprite *a, const Sprite *b) {
+            return field<uint64_t>(a->data, 0xc) < field<uint64_t>(b->data, 0xc);
+        });
+        float cx = stove.x + stove.modelX + 16, cy = stove.y + stove.modelY + 16;
+        unsigned facing = modelFacing(stove, camera, cx, cy);
+        float width = 24, depth = 18;
+        if (facing == 3 || facing == 4)
+            std::swap(width, depth);
+        // One item keeps its clicked position. A full tray needs up to eight
+        // distinct targets, even when the server gives them identical offsets.
+        unsigned columns = unsigned(std::ceil(std::sqrt(double(items.size()))));
+        unsigned rows = unsigned((items.size() + columns - 1) / columns);
+        for (unsigned i = 0; i < items.size(); ++i) {
+            auto &item = *items[i];
+            item.supportZ = 16.25f;
+            item.cookingSize = std::min({12.f, width / columns, depth / rows}) - .5f;
+            float dx = (width - item.cookingSize) * .5f, dy = (depth - item.cookingSize) * .5f;
+            item.cookingX = cx + (columns == 1 ? std::clamp(item.x + 16 - cx, -dx, dx)
+                                               : width * ((i % columns + .5f) / columns - .5f));
+            item.cookingY = cy + (rows == 1 ? std::clamp(item.y + 16 - cy, -dy, dy)
+                                            : depth * ((i / columns + .5f) / rows - .5f));
+        }
+    }
+}
+
 static void placeOnTables(std::vector<Sprite> &sprites, const TileOrigins &origins,
                           Camera &camera, uint64_t selfCid) {
     // Compare the logical tile and native plane/layer, never the centre of
     // the cropped sprite. Primera's Hide moves the mob below TABLE_LAYER.
-    auto tile = [](const Sprite &s) {
-        auto icon = s.anchor.icon ? s.anchor.icon : s.data;
-        return (uint64_t(uint32_t(s.level)) << 32) | field<uint32_t>(icon,0x50);
-    };
     std::unordered_map<uint64_t,float> tops;
     for (const auto &s : sprites)
         if (s.plane == -4 && (s.kind == 3 || s.kind == 11) && (s.color >> 24)) {
             float layer = field<float>(s.anchor.icon ? s.anchor.icon : s.data,0x14);
-            tops[tile(s)] = layer > 0 ? layer : 2.8f;
+            tops[tileKey(s)] = layer > 0 ? layer : 2.8f;
         }
     if (tops.empty())
         return;
     for (auto &s : sprites) {
-        if (s.plane != -4 || !(s.color >> 24))
+        if (s.plane != -4 || !(s.color >> 24) || s.mech || s.griddle || s.cookingSize)
             continue;
         auto icon = s.anchor.icon ? s.anchor.icon : s.data;
         auto type = field<uint32_t>(icon,0xc);
@@ -1257,7 +1464,7 @@ static void placeOnTables(std::vector<Sprite> &sprites, const TileOrigins &origi
             s.kind == StructureModels::floorDevice || s.kind == StructureModels::mounted ||
             (s.model && (s.model->flags & (StructureModels::wall | StructureModels::door)))))
             continue;
-        auto top = tops.find(tile(s));
+        auto top = tops.find(tileKey(s));
         if (top == tops.end() || !(field<float>(icon,0x14) > top->second))
             continue;
         s.supportZ = 12.25f;
@@ -1281,35 +1488,259 @@ static void placeOnTables(std::vector<Sprite> &sprites, const TileOrigins &origi
     }
 }
 
+// Draw a loose item at its presentation position only. Keeping x/y and the
+// original UVs intact also keeps map clicks and the minimap in native space.
+static void placeLooseItems(std::vector<Sprite> &sprites, const TileOrigins &origins, const Camera &camera) {
+    struct Group {
+        std::vector<Sprite *> items;
+        const Sprite *storage = nullptr, *stove = nullptr, *support = nullptr;
+        float top = 0;
+    };
+    std::unordered_map<uint64_t, Group> groups;
+    for (auto &item : sprites) {
+        if (item.plane != -4 || item.kind || item.mech || item.cookingSize || !(item.color >> 24) ||
+            field<uint32_t>(item.data, 0xc) != 2)
+            continue;
+        auto key = tileKey(item);
+        // Stove vis_contents can have no map coordinates of their own.
+        for (int i = item.parent; i >= 0; i = sprites[i].parent) {
+            const auto &parent = sprites[i];
+            if (parent.level == item.level && (parent.stove || parent.kind == 21 || parent.kind == 22)) {
+                key = tileKey(parent);
+                break;
+            }
+        }
+        groups[key].items.push_back(&item);
+    }
+    if (groups.empty())
+        return;
+    for (const auto &s : sprites) {
+        if (s.plane != -4 || !s.kind || !(s.color >> 24) || s.griddle || s.kind == 1 || s.kind == 2 ||
+            s.kind == 6 || s.kind == 7 || s.kind == 10 || s.kind == 14 || s.kind == 16 || s.kind == 17 ||
+            s.kind == StructureModels::floorDevice || s.kind == StructureModels::stairs ||
+            s.kind == plasticFlaps || s.kind == StructureModels::decoration ||
+            (s.model && (s.model->flags & (StructureModels::wall | StructureModels::door))))
+            continue;
+        auto found = groups.find(tileKey(s));
+        if (found == groups.end())
+            continue;
+        auto &group = found->second;
+        if ((s.kind == 21 || s.kind == 22) && s.model && (s.model->flags & StructureModels::open)) {
+            group.storage = &s;
+            continue;
+        }
+        if (s.stove) {
+            group.stove = &s;
+            continue;
+        }
+        // The table pass already handled its native layer and Hide. Stack
+        // equipment on top of that support, including appliances on tables.
+        if (s.kind == 3 || s.kind == 11)
+            continue;
+        float height = 0;
+        if (s.model) {
+            auto faces = StructureModels::library().faces + s.model->first;
+            for (unsigned i = 0; i < s.model->count; ++i)
+                for (const auto &corner : faces[i].corners)
+                    height = std::max(height, corner[2] / 64.f);
+        } else if (s.kind == 15 || s.kind == 18 || s.kind == 21 || s.kind == 22 || s.kind == 23) {
+            auto art = s.appearance;
+            if (art)
+                for (unsigned i = 0; i < art->alpha.size(); ++i)
+                    if (art->alpha[i] > 8)
+                        height = float(i / art->w + 1);
+        }
+        if (height > 0 && s.supportZ + height + .25f > group.top) {
+            group.top = s.supportZ + height + .25f;
+            group.support = &s;
+        }
+    }
+    for (auto &pair : groups) {
+        auto &group = pair.second;
+        auto &items = group.items;
+        auto origin = origins.find(items.front()->level);
+        if (origin == origins.end())
+            continue;
+        float cx = origin->second.first + int16_t(pair.first) * 32.f + 16;
+        float cy = origin->second.second - int16_t(pair.first >> 16) * 32.f + 16;
+        auto storage = group.storage;
+        auto stove = group.stove;
+        if (!storage && !stove && !group.top && items.size() < 2)
+            continue;
+        std::sort(items.begin(), items.end(), [](auto a, auto b) {
+            return field<uint64_t>(a->data, 0xc) < field<uint64_t>(b->data, 0xc);
+        });
+        float nx = camera.eyeX - cx, ny = camera.eyeY - cy;
+        float distance = std::hypot(nx, ny);
+        if (distance > .5f) {
+            nx /= distance;
+            ny /= distance;
+        } else {
+            nx = -std::sin(camera.view.yaw);
+            ny = std::cos(camera.view.yaw);
+        }
+        float base = group.top, width = 26, height = 21;
+        if (stove) {
+            // The soup pot's pixel_y is elevation in the plan view. Replace
+            // that offset with the actual centre and height of a burner.
+            base = stove->supportZ + 16.75f;
+            if (items.size() == 1) {
+                unsigned facing = modelFacing(*stove, camera, cx, cy);
+                float x = -6.5f, y = stove->model && stove->model->height > 32 ? 5.f : 0.f;
+                cx += edgeY[facing - 1] * x + edgeX[facing - 1] * y;
+                cy += -edgeX[facing - 1] * x + edgeY[facing - 1] * y;
+            }
+        } else if (storage || group.top > 42.f) {
+            // Present a vertical grid just clear of the casing. For a crate
+            // keep it above the lip, moving past the lid when approached
+            // from behind. A locker door swings out on the left.
+            auto body = storage ? storage : group.support;
+            unsigned facing = modelFacing(*body, camera, cx, cy);
+            float front = nx * edgeX[facing - 1] + ny * edgeY[facing - 1];
+            float side = nx * edgeY[facing - 1] - ny * edgeX[facing - 1];
+            bool locker = storage && storage->kind == 21;
+            width = locker ? 13.f : 23.f;
+            height = locker ? 25.f : 18.f;
+            // A ceiling-height machine has no usable space on its roof.
+            base = storage ? storage->supportZ + (locker ? 3.f : 10.5f) : 27.f;
+            float offset = body->model ? 0.f : 13.f;
+            auto faces = StructureModels::library().faces;
+            for (unsigned i = 0; body->model && i < body->model->count; ++i)
+                for (const auto &corner : faces[body->model->first + i].corners) {
+                    float x = corner[0] / 64.f, y = corner[1] / 64.f, z = corner[2] / 64.f;
+                    if (storage && !locker && z < 10.f)
+                        continue;
+                    if (locker && front > 0 && x < -6.f && y > 8.f && x * front - y * side < -width * .5f)
+                        continue;
+                    offset = std::max(offset, x * side + y * front);
+                }
+            offset = std::clamp(offset + .8f, 0.f, std::max(0.f, distance - 6.f));
+            cx += nx * offset;
+            cy += ny * offset;
+        }
+        base = std::max(base, items.front()->supportZ);
+        height = std::min(height, std::max(3.f, 47.f - base));
+        unsigned count = unsigned(items.size());
+        bool ground = !storage && (base <= 12.25f || (count > 1 && base < 20.f));
+        float aspect = ground ? 1.5f : std::min(1.f, width / height);
+        unsigned cols = std::min(count, unsigned(std::ceil(std::sqrt(count * aspect))));
+        unsigned rows = (count + cols - 1) / cols;
+        float step = std::min({width / cols, (ground ? 26.f : height) / rows, storage ? 11.f : 13.f});
+        float depthStep = 26.f / rows;
+        float size = step * .92f;
+        if (ground && rows > 1) {
+            // Leave a clear ray from the eye to the centre of the back row
+            // over the nearer one, even on a shallow viewing angle.
+            float eye = std::abs(camera.eyeZ - (currentLevel - items.front()->level) * 48.f - base);
+            size = std::min(
+                size, std::max(2.f, 1.65f * eye * depthStep / (distance + depthStep * (rows + 1) * .5f)));
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            auto &item = *items[i];
+            unsigned row = i / cols, inRow = std::min(cols, count - row * cols);
+            float along = (i % cols - (inRow - 1) * .5f) * step;
+            float bottom = base;
+            if (storage)
+                bottom += (height - rows * step) * .5f;
+            float depth = ground ? ((rows - 1) * .5f - row) * depthStep : 0;
+            item.supportZ = ground ? bottom : bottom + row * step;
+            item.slot = {cx + ny * along + nx * depth, cy - nx * along + ny * depth, ny, -nx, size};
+            // Rows of loose objects rest on the same surface. Lay the art
+            // down when looking directly underfoot so it stays selectable.
+            if (ground)
+                item.slot.lean = std::clamp((24.f - distance) / 16.f, 0.f, 1.f);
+        }
+    }
+}
+
+// Real and decorative stairs use identical DMI frames and native layers.
+// A view down through an opening or a world-space stair indicator confirms
+// the connection. Keep it when the approach arrow fades or the viewer turns.
+// MapIcon tile coordinates scroll with the viewport. A confirmed connection
+// belongs to the native stair object on its deck.
+static std::unordered_map<uint64_t, int> stairConnections;
 static void placeStairs(std::vector<Sprite> &sprites, Camera &camera) {
-    // One chain rises by the separation of two decks, regardless of its
-    // length. Neighbouring parallel lanes do not add another floor.
     std::vector<Sprite *> stairs;
-    for (auto &s : sprites)
-        if (s.kind == StructureModels::stairs && s.model && s.axis >= 1 && s.axis <= 4 && (s.color >> 24) &&
-            !(s.model->flags & StructureModels::tall))
-            stairs.push_back(&s);
+    for (auto &s : sprites) {
+        if (s.kind != StructureModels::stairs || !s.model || s.plane != -6 || !(s.color >> 24) ||
+            (s.model->flags & StructureModels::tall) || s.axis < 1 || s.axis > 4)
+            continue;
+        stairs.push_back(&s);
+        auto cid = field<uint64_t>(s.data, 0xc);
+        auto known = stairConnections.find(cid);
+        s.flight = s.level > currentLevel || (known != stairConnections.end() && known->second == s.level);
+        for (const auto &marker : sprites) {
+            if (std::abs(marker.x - s.x) > 5 || std::abs(marker.y - s.y) > 5)
+                continue;
+            if ((marker.level == s.level - 1 && marker.plane == -10 &&
+                 field<uint32_t>(marker.data, 0xc) == 3) ||
+                (marker.level == s.level && (marker.color >> 24) &&
+                 ((marker.stairMarker && marker.plane == -4) ||
+                  (marker.kind == 33 && marker.plane < 34 && marker.axis == 1))))
+                s.flight = true;
+        }
+    }
     for (auto s : stairs) {
-        float dx = s->axis == 3 ? -32.f : s->axis == 4 ? 32.f : 0.f;
-        float dy = s->axis == 1 ? -32.f : s->axis == 2 ? 32.f : 0.f;
+        float dx = -32.f * edgeX[s->axis - 1], dy = -32.f * edgeY[s->axis - 1];
         auto length = [&](int sign) {
             int n = 0;
-            while (std::any_of(stairs.begin(), stairs.end(), [&](const Sprite *f) {
-                return f->level == s->level && f->axis == s->axis &&
-                       std::abs(f->x-s->x-sign*(n+1)*dx) < 1 &&
-                       std::abs(f->y-s->y-sign*(n+1)*dy) < 1;
-            }))
+            while (true) {
+                auto next = std::find_if(stairs.begin(), stairs.end(), [&](const Sprite *f) {
+                    return f->level == s->level && f->axis == s->axis &&
+                           std::abs(f->x - s->x - sign * (n + 1) * dx) < 1 &&
+                           std::abs(f->y - s->y - sign * (n + 1) * dy) < 1;
+                });
+                if (next == stairs.end())
+                    return n;
+                s->flight |= (*next)->flight;
                 ++n;
-            return n;
+            }
         };
-        int previous = length(-1);
-        s->stairScale = 1.f / (1 + previous + length(1));
+        int previous = length(-1), following = length(1);
+        if (!s->flight)
+            continue;
+        auto cid = field<uint64_t>(s->data, 0xc);
+        if (uint32_t(cid) == 2)
+            stairConnections[cid] = s->level;
+        s->stairScale = 1.f / (1 + previous + following);
         s->stairBase = previous * 48.f * s->stairScale;
         float x = camera.eyeX-s->x-16, y = camera.eyeY-s->y-16;
         if (s->level == currentLevel && x >= -16 && x < 16 && y >= -16 && y < 16) {
             float progress = .5f + (x*dx + y*dy)/1024.f;
             camera.eyeZ = 24.f + s->stairBase + 48.f * progress * s->stairScale;
         }
+    }
+}
+
+// Clip the black view limit to the station. A full rectangular wall here
+// used to cover the entire horizon, even when the last tiles were vacuum.
+static void horizon(Batch &fog, const std::vector<Sprite> &sprites, const Camera &camera) {
+    auto point = [&](float x, float y, float z) { return camera.project(x, y, z, 0, 0, 0xff000000); };
+    auto wall = [&](float x0, float y0, float x1, float y1) {
+        quad(fog, point(x0, y0, 96), point(x1, y1, 96), point(x1, y1, -96), point(x0, y0, -96));
+    };
+    const float w = camera.width, h = camera.height;
+    bool exterior = std::any_of(sprites.begin(), sprites.end(), [](const Sprite &s) {
+        return s.level == currentLevel && s.plane == -21 && !s.spaceMask;
+    });
+    if (!exterior) {
+        wall(0, 0, w, 0);
+        wall(0, h, w, h);
+        wall(0, 0, 0, h);
+        wall(w, 0, w, h);
+        return;
+    }
+    for (const auto &s : sprites) {
+        if (s.level != currentLevel || (s.plane != -6 && s.plane != -5) || field<uint32_t>(s.data, 0xc) != 3)
+            continue;
+        if (s.y <= 0 && s.y + 32 > 0)
+            wall(s.x, 0, s.x + 32, 0);
+        if (s.y + 32 >= h && s.y < h)
+            wall(s.x, h, s.x + 32, h);
+        if (s.x <= 0 && s.x + 32 > 0)
+            wall(0, s.y, 0, s.y + 32);
+        if (s.x + 32 >= w && s.x < w)
+            wall(w, s.y, w, s.y + 32);
     }
 }
 
@@ -1431,7 +1862,40 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
         }
         return vertex;
     };
-    auto model = [&](float cx, float cy, float z, unsigned facing) {
+    if (s.cookingSize > 0 || s.slot.size > 0) {
+        unsigned l = t.w, r = 0, top = t.h, bottom = 0;
+        for (unsigned y = 0; y < t.h; ++y)
+            for (unsigned x = 0; x < t.w; ++x)
+                if (t.alpha[y * t.w + x] > 8) {
+                    l = std::min(l, x);
+                    r = std::max(r, x + 1);
+                    top = std::min(top, y);
+                    bottom = std::max(bottom, y + 1);
+                }
+        if (r <= l || bottom <= top)
+            return;
+        if (s.slot.size > 0) {
+            float scale = std::min(.55f, s.slot.size / std::max(r - l, bottom - top));
+            float upright = std::sqrt(1 - s.slot.lean * s.slot.lean);
+            auto point = [&](float x, float y) {
+                float dx = (x - (l + r) * .5f) * scale;
+                float dy = (y - (top + bottom) * .5f) * scale * s.slot.lean;
+                return p(s.slot.x + s.slot.rightX * dx - s.slot.rightY * dy,
+                         s.slot.y + s.slot.rightY * dx + s.slot.rightX * dy,
+                         (bottom - y) * scale * upright + .08f * s.slot.lean, x / w, y / h);
+            };
+            quad(batch, point(l, top), point(r, top), point(r, bottom), point(l, bottom));
+            return;
+        }
+        float scale = std::min(.65f, s.cookingSize / std::max(r - l, bottom - top));
+        auto point = [&](float x, float y) {
+            return p(s.cookingX + (x - (l + r) * .5f) * scale,
+                     s.cookingY + (y - (top + bottom) * .5f) * scale, 0, x / w, y / h);
+        };
+        quad(batch, point(l, top), point(r, top), point(r, bottom), point(l, bottom));
+        return;
+    }
+    auto model = [&](float cx, float cy, float z, unsigned facing, bool halfGrid = false) {
         // DMI direction order: S N E W SE SW NE NW. Local front is +Y.
         constexpr float d = .70710678f;
         constexpr float forward[][2] = {{0,1},{0,1},{0,-1},{1,0},{-1,0},{d,d},{-d,d},{d,-d},{-d,-d}};
@@ -1440,14 +1904,18 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             facing = cardinalFacing(camera.playerX - cx, camera.playerY - cy, facing);
         float fx = forward[facing][0], fy = forward[facing][1];
         auto faces = StructureModels::library().faces + hint.first;
-        float vertical = s.kind == 7 && s.axis == 5 ? 44.f / 25.f : s.stairScale;
+        float vertical = s.kind == 7 && s.axis >= 3 ? 48.f / 25.f : s.stairScale;
         float su = hint.width / (65535.f * w), sv = hint.height / (65535.f * h);
         float u = s.modelX / w, v = s.modelY / h;
         for (unsigned i = 0; i < hint.count; ++i) {
             auto &f = faces[i];
+            if (halfGrid && f.corners[1][0] <= 0)
+                continue;
             auto corner = [&](unsigned j) {
                 auto point = f.corners[j];
                 float x = point[0] / 64.f, y = point[1] / 64.f;
+                if (halfGrid)
+                    x = std::max(0.f, x);
                 auto vertex = p(cx + fy*x + fx*y, cy - fx*x + fy*y, z + vertical * point[2] / 64.f,
                                 u + su * (j == 1 || j == 2 ? f.u1 : f.u0),
                                 v + sv * (j >= 2 ? f.v1 : f.v0), f.shade / 255.f);
@@ -1458,6 +1926,78 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             quad(batch, corner(0), corner(1), corner(2), corner(3));
         }
     };
+    if (s.kind == StructureModels::stairs && s.plane == -6 && !s.flight && camera.view.enabled) {
+        // The original plan artwork already depicts the treads.
+        quad(batch, p(s.x, s.y, .15f, 0, 0), p(s.x + w, s.y, .15f, 1, 0), p(s.x + w, s.y + h, .15f, 1, 1),
+             p(s.x, s.y + h, .15f, 0, 1));
+        return;
+    }
+    if (s.kind == plasticFlaps && camera.view.enabled) {
+        float cx = (s.doorW ? s.doorX : s.x) + 16, cy = (s.doorW ? s.doorY : s.y) + 16;
+        if (s.model) {
+            model(cx, cy, 0, s.axis == 2 ? 3 : 1);
+        } else {
+            auto flap = [&](float u, float v) {
+                float along = (u - .5f) * 32;
+                return p(cx + (s.axis == 2 ? 0 : along), cy + (s.axis == 2 ? along : 0), 48 * (1 - v), u, v);
+            };
+            quad(batch, flap(0, 0), flap(1, 0), flap(1, 1), flap(0, 1));
+        }
+        return;
+    }
+    if (s.kind == 7 && camera.view.enabled) {
+        float cx = s.x + s.modelX + 16, cy = s.y + s.modelY + 16;
+        unsigned edges = s.axis >= 3 ? windowEdges(s) : 0;
+        auto grid = [&](unsigned facing, bool half) {
+            if (s.model) {
+                model(cx, cy, 0, facing, half);
+                return;
+            }
+            auto bar = [&](float u, float v) {
+                float across = (u - .5f) * 32;
+                return p(cx + edgeY[facing - 1] * across, cy - edgeX[facing - 1] * across,
+                         (s.axis >= 3 ? 48.f : 25.f) * (1 - v), u, v);
+            };
+            float start = half ? .5f : 0.f;
+            quad(batch, bar(start, 0), bar(1, 0), bar(1, 1), bar(start, 1));
+        };
+        if (s.axis == 5 && (edges & 3) && (edges & 3) != 3 && (edges & 12) && (edges & 12) != 12) {
+            // Two half-grilles meet at the centre of a corner cell.
+            grid(edges & 4 ? 2 : 1, true);
+            grid(edges & 1 ? 3 : 4, true);
+        } else {
+            if ((s.axis == 3 || s.axis == 4) && edges && !(edges & (edges - 1))) {
+                // Keep the grille just inside a thin edge pane.
+                cx += edges == 4 ? 13.f : edges == 8 ? -13.f : 0.f;
+                cy += edges == 1 ? 13.f : edges == 2 ? -13.f : 0.f;
+            }
+            grid(s.panelEdge == 3 ? 3 : 1, false);
+        }
+        return;
+    }
+    if (s.shutter && camera.view.enabled) {
+        unsigned edges = windowEdges(s);
+        if (edges) {
+            float cx = (s.doorW ? s.doorX : s.x) + 16, cy = (s.doorW ? s.doorY : s.y) + 16;
+            for (unsigned side = 0; side < 4; ++side) {
+                if (!(edges & (1u << side)))
+                    continue;
+                float dx = float(edgeX[side]), dy = float(edgeY[side]);
+                if (s.model) {
+                    // The slats extend 2 px either side of the model origin.
+                    model(cx + dx * 14.25f, cy + dy * 14.25f, 0, side + 1);
+                } else {
+                    auto point = [&](float u, float v) {
+                        float along = (u - .5f) * 32;
+                        return p(cx + dx * 16.25f + dy * along, cy + dy * 16.25f - dx * along, 48 * (1 - v),
+                                 u, v);
+                    };
+                    quad(batch, point(0, 0), point(1, 0), point(1, 1), point(0, 1));
+                }
+            }
+            return;
+        }
+    }
     if (s.model && !(s.model->flags & StructureModels::wall)) {
         float cx = s.x + s.modelX + s.model->width * .5f;
         float cy = s.y + s.modelY + s.model->height * .5f;
@@ -1486,18 +2026,7 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
         if (s.model->priority == 3 && s.level == currentLevel &&
             std::abs(camera.eyeX-cx) < 6 && std::abs(camera.eyeY-cy) < 6)
             return;
-        model(cx, cy, s.stairBase, s.kind == 7 ? s.panelEdge : s.model->facing);
-        return;
-    }
-    if (s.kind == 7 && camera.view.enabled) {
-        // One lattice instead of a translucent box with two overlapping grids.
-        float high = s.axis == 5 ? 44.f : 25.f;
-        auto bar = [&](float u, float v) {
-            float across = (u - .5f) * 32.f;
-            return p(s.x + w*.5f + (s.panelEdge == 3 ? 0 : across),
-                     s.y + h*.5f + (s.panelEdge == 3 ? across : 0), high*(1-v), u, v);
-        };
-        quad(batch, bar(0,0), bar(1,0), bar(1,1), bar(0,1));
+        model(cx, cy, s.stairBase, s.model->facing);
         return;
     }
     if (s.plane == -6 || s.plane == -21 || s.plane == -20 || s.plane == -10 || s.kind == 17) {
@@ -1684,6 +2213,8 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             cy = s.y + (sourceTop + sourceBottom) * .5f;
         }
         float offsetX = s.doorW ? s.x - s.doorX : 0, offsetY = s.doorW ? s.y - s.doorY : 0;
+        if (s.barSign && s.doorW)
+            offsetY += h - 32; // The modular 96x96 sheet uses its bottom row.
         int preferred = -1;
         if (std::max(std::abs(offsetX), std::abs(offsetY)) >= 16) {
             if (std::abs(offsetX) > std::abs(offsetY))
@@ -1691,8 +2222,42 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             else
                 preferred = offsetY > 0 ? 0 : 1;
         }
+        if (s.barSign) {
+            // Two tiles wide. A map-placed sign can be *on* the wall, with
+            // its centre exactly on an internal seam. Test exposed runs
+            // starting at the lower-left tile instead of snapping to that seam.
+            auto wallAt = [&](float x, float y) {
+                return std::any_of(footprints.begin(), footprints.end(), [&](const Footprint &f) {
+                    return f.kind == 5 && f.level == s.level && std::abs(f.x - x) < 1 &&
+                           std::abs(f.y - y) < 1;
+                });
+            };
+            constexpr int nx[] = {0, 0, -1, 1}, ny[] = {-1, 1, 0, 0};
+            float x = s.x, y = s.y + h - 32;
+            if (preferred >= 0 && s.doorW) {
+                x = s.doorX - 32 * nx[preferred];
+                y = s.doorY - 32 * ny[preferred];
+            }
+            int bestScore = -100;
+            for (int side : {1, 0, 3, 2}) {
+                if (preferred >= 0 && side != preferred)
+                    continue;
+                float dx = 32.f * nx[side], dy = 32.f * ny[side];
+                for (float step : {32.f, -32.f}) {
+                    float sx = side < 2 ? step : 0, sy = side < 2 ? 0 : step;
+                    int score = 4 * wallAt(x + sx, y + sy) - 8 * wallAt(x + dx, y + dy) -
+                                8 * wallAt(x + sx + dx, y + sy + dy);
+                    if (score <= bestScore)
+                        continue;
+                    bestScore = score;
+                    face = side;
+                    mx = x + 16 + sx * .5f + nx[side] * 16.35f;
+                    my = y + 16 + sy * .5f + ny[side] * 16.35f;
+                }
+            }
+        }
         for (auto &wall : footprints)
-            if (wall.kind == 5 && wall.level == s.level)
+            if (!s.barSign && wall.kind == 5 && wall.level == s.level)
                 for (int side = 0; side < 4; ++side) {
                     if (preferred >= 0 && side != preferred)
                         continue;
@@ -1718,7 +2283,9 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             float hi = camera.view.enabled
                            ? (kind == 12 ? 47.f : (kind == 16 ? 46.f : (kind == 42 ? 38.f : 27.f)))
                            : 27.f;
-            if (s.doorW && kind == 14) {
+            if (s.barSign)
+                hi = 42.f;
+            else if (s.doorW && kind == 14) {
                 float residual = preferred >= 2 ? -offsetY : (std::abs(offsetY) - 28.f);
                 if (preferred < 0)
                     residual = -offsetY;
@@ -1870,7 +2437,10 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
                 }
             axis = alongY > alongX ? 2 : 1;
         }
-        float z = grillePanel ? 23.5f : (kind == 1 ? (camera.view.enabled ? 48.f : 32.f) : 26.f),
+        float z = camera.view.enabled ? 48.f
+                  : grillePanel       ? 23.5f
+                  : kind == 1         ? 32.f
+                                      : 26.f,
               thick = kind == 1 ? 3.f : 1.f;
         if (kind == 1 && s.doorW > 0 && s.doorH > 0) {
             auto face = [&](float u, float v, float inset = 0, float shade = 1.f) {
@@ -1919,33 +2489,56 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
         return;
     }
     if (kind == 6 && camera.view.enabled) {
-        // Transparent cells have only their externally visible faces. Back
-        // faces and internal joins must not darken every pane repeatedly.
-        float height = 48.f;
-        auto joined = [&](float dx, float dy) {
-            for (auto &f : footprints)
-                if (f.kind == 6 && f.level == s.level && std::abs(f.x - s.x - dx) < 1 &&
-                    std::abs(f.y - s.y - dy) < 1)
-                    return true;
-            return false;
+        float x = s.doorW ? s.doorX : s.x, y = s.doorW ? s.doorY : s.y;
+        unsigned edges = windowEdges(s);
+        // Smoothing artwork is a floor plan. Its transparent margins must
+        // not turn into holes in an elevation. Use the tinted core and edge
+        // texels independently, retaining the original frame on the minimap.
+        bool core =
+            t.w && t.h && t.alpha.size() == size_t(t.w) * t.h && t.alpha[(t.h / 2) * t.w + t.w / 2] > 8;
+        for (unsigned side = 0; side < 4; ++side) {
+            if (!(edges & (1u << side)))
+                continue;
+            float dx = float(edgeX[side]), dy = float(edgeY[side]);
+            float u = .5f + dx * 15.f / 32, v = .5f + dy * 15.f / 32;
+            if (core && t.alpha[unsigned(v * h) * t.w + unsigned(u * w)] <= 8)
+                u = v = .5f;
+            auto panel = [&](float left, float right, float low, float high, float opacity) {
+                auto point = [&](float along, float z) {
+                    float tu = .5f + along / (core ? 80.f : 32.f);
+                    float tv = .5f + (24 - z) / (core ? 120.f : 48.f);
+                    bool rim = opacity != cellGlassOpacity;
+                    auto vertex = p(x + 16 + dx * 16 + dy * along, y + 16 + dy * 16 - dx * along, z,
+                                    rim ? u : tu, rim ? v : tv, side < 2 ? 1.f : .81f);
+                    if (rim)
+                        vertex.color = withOpacity(tinted(s.color, side < 2 ? 1.f : .81f), opacity);
+                    return vertex;
+                };
+                quad(batch, point(left, high), point(right, high), point(right, low), point(left, low));
+            };
+            panel(-16, 16, 0, 48, cellGlassOpacity);
+            if (core) {
+                panel(-16, 16, 0, 1.4f, .78f);
+                panel(-16, 16, 46.6f, 48, .78f);
+                panel(-16, -15.6f, 1.4f, 46.6f, .48f);
+                panel(15.6f, 16, 1.4f, 46.6f, .48f);
+            }
+        }
+        // The floor and ceiling are visible through the entire cell. Inset
+        // the caps slightly to avoid sharing the station floor's depth.
+        float eye = camera.eyeZ - (currentLevel - s.level) * 48.f;
+        auto cap = [&](float z) {
+            auto point = [&](float u, float v) {
+                auto vertex = p(x + u * 32, y + v * 32, z, u, v);
+                vertex.color = withOpacity(tinted(s.color, 1.f), .36f);
+                return vertex;
+            };
+            quad(batch, point(0, 0), point(1, 0), point(1, 1), point(0, 1));
         };
-        if (camera.eyeY >= s.y + h && !joined(0, h))
-            quad(batch, p(s.x, s.y + h, height, 0, 0), p(s.x + w, s.y + h, height, 1, 0),
-                 p(s.x + w, s.y + h, 0, 1, 1), p(s.x, s.y + h, 0, 0, 1));
-        if (camera.eyeY <= s.y && !joined(0, -h))
-            // Seen from the north, world X is reversed on screen.
-            quad(batch, p(s.x, s.y, height, 1, 0), p(s.x + w, s.y, height, 0, 0), p(s.x + w, s.y, 0, 0, 1),
-                 p(s.x, s.y, 0, 1, 1));
-        if (camera.eyeX >= s.x + w && !joined(w, 0))
-            // Seen from the east, world Y is reversed on screen.
-            quad(batch, p(s.x + w, s.y, height, 0, 1), p(s.x + w, s.y + h, height, 0, 0),
-                 p(s.x + w, s.y + h, 0, 1, 0), p(s.x + w, s.y, 0, 1, 1));
-        if (camera.eyeX <= s.x && !joined(-w, 0))
-            quad(batch, p(s.x, s.y, height, 0, 0), p(s.x, s.y + h, height, 0, 1), p(s.x, s.y + h, 0, 1, 1),
-                 p(s.x, s.y, 0, 1, 0));
-        if (camera.eyeZ > height)
-            quad(batch, p(s.x, s.y, height, 0, 0), p(s.x + w, s.y, height, 1, 0),
-                 p(s.x + w, s.y + h, height, 1, 1), p(s.x, s.y + h, height, 0, 1));
+        if (eye < 48)
+            cap(.08f);
+        if (eye > 0)
+            cap(47.92f);
         return;
     }
     if (s.plane == -5 || kind == 6 || kind == 7) {
@@ -2116,6 +2709,10 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
     float heightScale = camera.view.enabled && kind == 31                 ? 48.f / h
                         : camera.view.enabled && (kind == 8 || kind == 9) ? 24.f / h
                                                                           : 1.f;
+    if ((s.griddle || s.stove) && camera.view.enabled) {
+        thickness = 18;
+        heightScale = (s.stove ? 16.5f : 16.f) / h;
+    }
     float topZ = h * heightScale;
     if (camera.view.enabled && (kind == 0 || kind == 51 || kind == 53 || kind == 30 || kind == 33 ||
                                 (kind == 9 && t.directionFrame))) {
@@ -2126,7 +2723,10 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
         // its own map direction instead of turning with the camera.
         float cx = s.x + w * .5f, cy = s.y + h * .5f;
         float rx = std::cos(camera.view.yaw), ry = std::sin(camera.view.yaw);
-        float scale = loose ? .55f : 1.f, half = w * .5f * scale;
+        float scale = loose ? .55f : 1.f;
+        if (s.mech)
+            scale = std::min(1.25f, 46.f / (s.anchor.icon ? s.anchor.height() : h));
+        float half = w * .5f * scale;
         unsigned bottom = t.h;
         if (kind == 0 || kind == 53) {
             bottom = 0;
@@ -2136,7 +2736,11 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
                         bottom = std::max(bottom, y + 1);
         }
         float base = elevation - (h - bottom) * scale;
-        if (s.anchor.icon && field<uint32_t>(s.data,0xc) == 1 && kind == 0) {
+        if (s.mech && s.anchor.icon) {
+            float margin = (cx - s.anchor.cx()) * scale;
+            cx = s.anchor.cx() + rx * margin;
+            cy = s.anchor.y + s.anchor.height() - 16 + ry * margin;
+        } else if (s.anchor.icon && field<uint32_t>(s.data, 0xc) == 1 && kind == 0) {
             // Keep the body at its native depth. Extra canvas left/right
             // extends along the billboard, extra canvas above extends up.
             float margin = cx - s.anchor.cx();
@@ -2167,9 +2771,13 @@ static void sprite(Batch &batch, const Sprite &s, const Camera &camera) {
             for (unsigned x = 0; x < t.w; ++x)
                 if (t.alpha[y * t.w + x] > 8)
                     bottom = std::max(bottom, y + 1);
-        elevation -= h - bottom;
+        elevation -= (h - bottom) * heightScale;
         feet = s.y + h * .5f;
-        if (kind == 21 || kind == 22 || kind == 23)
+        if (s.stove)
+            feet = s.y + h - 16.f + thickness * .5f;
+        else if (s.griddle)
+            feet += thickness * .5f;
+        else if (kind == 21 || kind == 22 || kind == 23)
             feet = (s.doorW ? s.doorY : s.y) + 16.f + thickness * .5f;
     }
     // The camera in a model's local frame: upright models keep their own world
@@ -2428,6 +3036,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             firstPersonLightingShader = nullptr;
         }
         doorAxes.clear();
+        stairConnections.clear();
         for (auto &light : levelLighting)
             if (light.second)
                 light.second->Release();
@@ -2558,32 +3167,8 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
     device->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     device->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     Camera camera = {float(logical.Width), float(logical.Height)};
-    camera.eyeX = camera.width * .5f;
-    camera.eyeY = camera.height * .5f;
-    uint64_t selfCid = 0;
-    float selfDistance = 32.f * 32.f;
-    float centerX = camera.eyeX, centerY = camera.eyeY;
-    for (auto &s : sprites)
-        if (field<uint32_t>(s.data, 0xc) == 1 && s.plane == -4 && s.level == currentLevel) {
-            float dx = s.anchor.cx() - centerX, dy = s.anchor.cy() - centerY;
-            if (dx * dx + dy * dy < selfDistance) {
-                selfDistance = dx * dx + dy * dy;
-                selfCid = field<uint64_t>(s.data, 0xc);
-                camera.eyeX = s.anchor.cx();
-                camera.eyeY = s.anchor.cy();
-            }
-        }
-    if (camera.view.enabled && selfCid)
-        for (auto &s : sprites)
-            if (field<uint64_t>(s.data, 0xc) == selfCid && s.plane == -4) {
-                TraceFirstPersonPosition(selfCid, field<int16_t>(s.data, 0x50), field<int16_t>(s.data, 0x52),
-                                         s.level, camera.eyeX, camera.eyeY);
-                break;
-            }
     LARGE_INTEGER frequency;
     QueryPerformanceFrequency(&frequency);
-    static CameraMotion motion;
-    motion.update(camera, sprites, selfCid, 1000.0 * renderStarted.QuadPart / frequency.QuadPart);
     activeCamera = &camera;
     AimHit aim;
     aim.window = graphicsWindow;
@@ -2656,8 +3241,30 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             if (t) {
                 s.kind = t->kind;
                 s.axis = t->axis;
-                if (useModels && t->model &&
-                    StructureModels::object(field<uint32_t>(s.data, 0xc), s.plane, t->model->kind)) {
+                if (s.kind == 60) {
+                    if (field<uint32_t>(s.data, 0xc) == 2)
+                        s.mech = t->axis;
+                    s.kind = s.axis = 0; // Keep normal directional compositing.
+                } else if (s.kind == 61) {
+                    s.griddle = true;
+                    s.kind = 18;
+                } else if (s.kind == 62) {
+                    s.barSign = true;
+                    s.kind = 14;
+                } else if (s.kind == 63) {
+                    s.shutter = true;
+                    s.kind = 1;
+                } else if (s.kind == 65) {
+                    s.stove = true;
+                    s.kind = 18;
+                } else if (s.kind == 66) {
+                    s.stairMarker = true;
+                    s.kind = 30;
+                }
+                if (useModels && t->model && !s.mech && !s.barSign &&
+                    (StructureModels::object(field<uint32_t>(s.data, 0xc), s.plane, t->model->kind) ||
+                     (s.level > currentLevel && s.plane == -6 && t->model->kind == StructureModels::stairs) ||
+                     (s.plane == -4 && t->model->kind == plasticFlaps))) {
                     s.model = t->model;
                     s.kind = t->model->kind;
                     s.axis = t->model->facing;
@@ -2745,6 +3352,16 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                 footprints.push_back(
                     {s.x, s.y, s.kind ? s.kind : static_cast<unsigned char>(5), s.axis, s.level});
         }
+    uint64_t selfCid = locateViewer(camera, sprites);
+    if (camera.view.enabled && selfCid)
+        for (auto &s : sprites)
+            if (field<uint64_t>(s.data, 0xc) == selfCid && s.plane == -4) {
+                TraceFirstPersonPosition(selfCid, field<int16_t>(s.data, 0x50), field<int16_t>(s.data, 0x52),
+                                         s.level, camera.eyeX, camera.eyeY);
+                break;
+            }
+    static CameraMotion motion;
+    motion.update(camera, sprites, selfCid, 1000.0 * renderStarted.QuadPart / frequency.QuadPart);
     bool naturalEnvironment = false;
     float environmentDistance = 1e30f;
     for (auto &ground : sprites)
@@ -2811,10 +3428,10 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             tileOrigins[s.level] = {s.x - field<int16_t>(s.data, 0x50) * 32.f,
                                     s.y + field<int16_t>(s.data, 0x52) * 32.f};
     for (auto &s : sprites)
-        if (((s.model && (s.kind == 10 || s.kind == 9 || s.kind == 51 || s.kind == 2)) ||
+        if (((s.model && (s.kind == 10 || s.kind == 9 || s.kind == 51 || s.kind == 2)) || s.kind == 6 ||
              s.kind == 1 || s.kind == 8 || s.kind == 24 || s.kind == 12 || s.kind == 14 || s.kind == 16 ||
-             s.kind == StructureModels::mounted ||
-             s.kind == 42 || s.kind == 21 || s.kind == 22 || s.kind == 23) &&
+             s.kind == StructureModels::mounted || s.kind == 42 || s.kind == 21 || s.kind == 22 ||
+             s.kind == 23) &&
             (s.color >> 24) != 0) {
             auto origin = tileOrigins.find(s.level);
             if (origin == tileOrigins.end())
@@ -2851,61 +3468,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                 cabinet.x = x;
                 cabinet.y = y;
             }
-        struct Pile {
-            int level, tx, ty;
-            std::vector<Sprite *> items;
-        };
-        std::vector<Pile> piles;
-        for (auto &item : sprites)
-            if (item.plane == -4 && item.kind == 0 && (item.color >> 24) &&
-                field<uint32_t>(item.data, 0xc) == 2) {
-                auto origin = tileOrigins.find(item.level);
-                if (origin == tileOrigins.end())
-                    continue;
-                int tx = field<int16_t>(item.data, 0x50), ty = field<int16_t>(item.data, 0x52);
-                auto pile = std::find_if(piles.begin(), piles.end(), [&](const Pile &p) {
-                    return p.level == item.level && p.tx == tx && p.ty == ty;
-                });
-                if (pile == piles.end()) {
-                    piles.push_back({item.level, tx, ty, {}});
-                    pile = piles.end() - 1;
-                }
-                pile->items.push_back(&item);
-            }
-        for (auto &pile : piles) {
-            auto origin = tileOrigins.find(pile.level);
-            float tileX = origin->second.first + pile.tx * 32.f,
-                  tileY = origin->second.second - pile.ty * 32.f;
-            bool storage = false;
-            for (auto &cabinet : sprites)
-                if (cabinet.level == pile.level && cabinet.kind == 21 &&
-                    std::abs(cabinet.doorX - tileX) < 1 && std::abs(cabinet.doorY - tileY) < 1) {
-                    storage = true;
-                    break;
-                }
-            if (pile.items.size() < 2 && !storage)
-                continue;
-            std::sort(pile.items.begin(), pile.items.end(), [](const Sprite *a, const Sprite *b) {
-                return field<uint64_t>(a->data, 0xc) < field<uint64_t>(b->data, 0xc);
-            });
-            unsigned columns = unsigned(std::ceil(std::sqrt(double(pile.items.size())))),
-                     rows = unsigned((pile.items.size() + columns - 1) / columns);
-            for (unsigned i = 0; i < pile.items.size(); ++i) {
-                auto &item = *pile.items[i];
-                auto art = item.appearance ? item.appearance
-                                           : texture(device, icons, pixels, field<unsigned>(item.data, 0));
-                if (!art)
-                    continue;
-                float cx = tileX + (columns > 1 ? 10.f + 12.f * (i % columns) / (columns - 1) : 16.f),
-                      cy = tileY + (storage ? (rows > 1 ? 28.f + 3.f * (i / columns) / (rows - 1) : 29.f)
-                                            : (rows > 1 ? 10.f + 12.f * (i / columns) / (rows - 1) : 16.f));
-                float x = cx - art->w * .5f, y = cy - art->h * .5f;
-                item.visualOffsetX = x - item.x;
-                item.visualOffsetY = y - item.y;
-                item.x = x;
-                item.y = y;
-            }
-        }
+        placeGriddleItems(sprites, camera);
     }
     footprints.clear();
     seating.clear();
@@ -2918,13 +3481,15 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                     s.appearance ? s.appearance : texture(device, icons, pixels, field<unsigned>(s.data, 0));
                 footprints.push_back({s.doorW ? s.doorX : s.x, s.doorW ? s.doorY : s.y,
                                       s.kind ? s.kind : static_cast<unsigned char>(5), s.axis, s.level,
-                                      t ? float(t->w) : 32.f, t ? float(t->h) : 32.f});
+                                      t ? float(t->w) : 32.f, t ? float(t->h) : 32.f, s.panelEdge});
             }
             if ((s.kind == 8 || s.kind == 24) && s.appearance)
                 seating.push_back(&s);
         }
-    if (camera.view.enabled)
+    if (camera.view.enabled) {
         placeOnTables(sprites, tileOrigins, camera, selfCid);
+        placeLooseItems(sprites, tileOrigins, camera);
+    }
     // Connectivity belongs to physical tiles, not sprite canvas offsets or
     // a shared Cid (each furniture section is a separate native atom).
     for (auto &seat : sprites)
@@ -2982,7 +3547,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             }
     }
     for (auto &s : sprites)
-        if ((s.kind == 1 || s.kind == 2) && (s.color >> 24))
+        if ((s.kind == 1 || s.kind == 2 || s.kind == plasticFlaps) && (s.color >> 24))
             resolveDoorAxis(s);
     if (useModels)
         placeStairs(sprites, camera);
@@ -3135,10 +3700,14 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             }
             device->SetRenderState(D3DRS_ZENABLE, FALSE);
             device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+            device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+            device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
             device->SetTexture(0, sky.gpu);
             if (!skyBatch.vertices.empty())
                 device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, unsigned(skyBatch.vertices.size() / 3),
                                         skyBatch.vertices.data(), sizeof(Vertex));
+            device->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+            device->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
             activeCamera = &camera;
         }
     }
@@ -3156,37 +3725,8 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
             device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
             device->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-            float side = handSide == 1 ? -6.f : 6.f, half = 7.f * heldArt->w / heldArt->h;
-            auto item = [&](float x, float y, float z, float u, float v) {
-                Vertex vertex = {};
-                vertex.cx = x;
-                vertex.cy = y;
-                vertex.cz = z;
-                vertex.u = u;
-                vertex.v = v;
-                vertex.color = heldColor;
-                vertex.cameraVertex = true;
-                camera.projectEye(vertex);
-                return vertex;
-            };
             Batch hand = {heldArt, {}};
-            // Long items point inward/upward from the selected hand. Source
-            // artwork stays a sprite, with perspective rather than a HUD copy.
-            float inward = handSide == 1 ? 1.f : -1.f;
-            auto held = [&](float u, float v) {
-                float along = (u - .5f) * half * 2, across = (v - .5f) * 10;
-                return item(side + inward * (along * .72f + across * .69f),
-                            -14 + along * .69f - across * .72f, 15 + along * .35f, u, v);
-            };
-            if (handSide == 1)
-                quad(hand, held(0, 0), held(1, 0), held(1, 1), held(0, 1));
-            else
-                quad(hand, held(1, 0), held(0, 0), held(0, 1), held(1, 1));
-            float sx = float(desc.Width) / logical.Width, sy = float(desc.Height) / logical.Height;
-            for (auto &vertex : hand.vertices) {
-                vertex.x = (vertex.x + .5f) * sx - .5f;
-                vertex.y = (vertex.y + .5f) * sy - .5f;
-            }
+            heldItem(hand, handSide, heldColor, float(desc.Width), float(desc.Height));
             if (!hand.vertices.empty())
                 device->DrawPrimitiveUP(D3DPT_TRIANGLELIST, unsigned(hand.vertices.size() / 3),
                                         hand.vertices.data(), sizeof(Vertex));
@@ -3206,7 +3746,8 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                 if (text != (pass == 2) && !hud)
                     continue;
                 bool transparent = s.plane == -10 || s.kind == 2 || s.kind == 6 || s.kind == 7 ||
-                                   s.kind == 11 || s.windowDoor || (s.kind != 37 && (s.color >> 24) < 255);
+                                   s.kind == 11 || s.kind == plasticFlaps || s.windowDoor ||
+                                   (s.kind != 37 && (s.color >> 24) < 255);
                 if (hud || text || transparent == (pass == 1))
                     ordered.push_back(&s);
             }
@@ -3264,6 +3805,8 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             if (pass == 2)
                 worldText(batch, s, camera, sprites, tileOrigins);
             else if (camera.view.enabled && selfCid && field<uint64_t>(s.data, 0xc) == selfCid && s.plane < 34) {
+                if (uint32_t(selfCid) == 2)
+                    continue; // The cockpit is the viewpoint, not a pair of human legs.
                 float rx = std::cos(camera.view.yaw), ry = std::sin(camera.view.yaw), fx = ry, fy = -rx;
                 auto leg = [&](float x, float z, float u, float v) {
                     auto p = camera.project(camera.eyeX + rx * x + fx * 4, camera.eyeY + ry * x + fy * 4, z + s.supportZ,
@@ -3308,8 +3851,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                 auto &batch = batches.back();
                 std::vector<std::pair<float, float>> roofCells;
                 for (auto &s : sprites)
-                    if (s.level == currentLevel && s.kind == StructureModels::stairs && s.model &&
-                        !(s.model->flags & StructureModels::tall))
+                    if (s.level == currentLevel && s.flight)
                         roofCells.emplace_back(s.x, s.y);
                 for (auto &s : sprites)
                     if (s.plane == -6 && s.level >= currentLevel && !s.model) {
@@ -3413,16 +3955,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
             }
             if (fogPlate.gpu) {
                 batches.push_back({&fogPlate, {}, true, true, currentLevel, nullptr});
-                auto &fog = batches.back();
-                auto point = [&](float x, float y, float z) {
-                    return camera.project(x, y, z, 0, 0, 0xff000000);
-                };
-                float width = float(logical.Width), height = float(logical.Height);
-                for (int side = 0; side < 4; ++side) {
-                    float x0 = side == 3 ? width : 0, y0 = side == 1 ? height : 0;
-                    float x1 = side < 2 ? width : x0, y1 = side >= 2 ? height : y0;
-                    quad(fog, point(x0, y0, 96), point(x1, y1, 96), point(x1, y1, -96), point(x0, y0, -96));
-                }
+                horizon(batches.back(), sprites, camera);
             }
         }
         device->SetRenderState(D3DRS_ZENABLE, pass >= 2 ? FALSE : TRUE);
@@ -3511,7 +4044,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
         // The gap between two feet is transparent in the original sprite.
         // Treat the small region occupied by our feet as our body, so looking
         // down through that gap does not silently select the floor instead.
-        if (selfCid && camera.view.pitch < -.65f) {
+        if (uint32_t(selfCid) == 1 && camera.view.pitch < -.65f) {
             float ownDepth = 4.f / std::cos(camera.view.pitch);
             float height = camera.eyeZ + ownDepth * std::sin(camera.view.pitch);
             bool body = height >= 0 && height <= 17;

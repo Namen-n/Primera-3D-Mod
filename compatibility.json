@@ -2,6 +2,7 @@
   "byondVersion": "516.1694",
   "architecture": "x86",
   "renderer": "Direct3D 9",
+  "portableZipSha256": "05e7a52ff5c6d7591b654e3e650b7fac6557d868c3faac374f5fbbbcc8ca6a69",
   "sha256": {
     "dreamseeker.exe": "3d320c66f7677b5bf09b36b3af8e975b3a647ca319103e48768ce101b0b998bb",
     "byondcore.dll": "af053701dca2bda033fea75d08f3f08643400d6777fe1aeba625770375fd830d",

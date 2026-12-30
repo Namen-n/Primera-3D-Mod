@@ -1,10 +1,10 @@
 # Сторонние компоненты и ресурсы
 
-## Графика в Primera 3D v0.1.1
+## Графика в Primera 3D v0.2.0
 
 Источник графики — [SpaceStation220/Primera, версия 756b2da](https://github.com/SpaceStation220/Primera/tree/756b2da5568a2cc42aa68a8c1c3b505f83e68a93). Вклад авторов Primera, BandaStation, /tg/station и других проектов отражён в [истории исходных файлов](https://github.com/SpaceStation220/Primera/commits/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/) и [ASSET_CREDITS.txt](ASSET_CREDITS.txt). В этом файле собраны уведомления из каталогов графики и модулей Primera с постоянными ссылками на оригиналы. Он охватывает и ресурсы, которые не используются в каждой сборке.
 
-29 декабря 2026 года для этой адаптации извлечены кадры DMI, подготовлены таблицы направлений и участки текстур, объединены слои фона, созданы объёмные формы и значок из кадра игрового вида. Лицензия на производную графику повторяет лицензию соответствующего оригинала. По [правилам Primera](https://github.com/SpaceStation220/Primera/blob/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/README.md#license) по умолчанию это [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+29–30 декабря 2026 года для этой адаптации извлечены кадры DMI, подготовлены таблицы направлений и участки текстур, объединены слои фона, созданы объёмные формы и значок из кадра игрового вида. Лицензия на производную графику повторяет лицензию соответствующего оригинала. По [правилам Primera](https://github.com/SpaceStation220/Primera/blob/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/README.md#license) по умолчанию это [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 Особые условия действуют для графики Goonstation из [модуля космоподов](https://github.com/SpaceStation220/Primera/blob/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/modular_bandastation/spacepods/CREDITS.md), перенесённой через ParadiseSS13/Paradise и ss220-space/Paradise. Файлы `pods.dmi`, `pod_construction.dmi`, `pod_parts.dmi` и `ship.dmi` и производная от них графика подпадают под [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/). Их можно использовать только в некоммерческих целях. Для графики из `modular_bandastation/turfs/icons` см. [отдельное уведомление](https://github.com/SpaceStation220/Primera/blob/756b2da5568a2cc42aa68a8c1c3b505f83e68a93/modular_bandastation/turfs/icons/attributions.txt).
 
@@ -18,12 +18,14 @@
 
 Текстуры GLB и листы сравнения в `models/` используют кадры из локальной
 SpaceStation220/Primera (ревизия `756b2da`). Источник для каждого типа указан в
-`models/primera.json` или `models/machinery.json`. При распространении файлов учитывайте уведомления
+`models/primera.json` или `models/machinery.json`. Для растений в горшках и флагов смотрите
+`potted_items()` в `flora_meshes.py` и `flag_items()` в `flag_meshes.py`. В архиве структур
+источники предметов перечислены в `items.json`. При распространении файлов учитывайте уведомления
 авторов исходных DMI в этом проекте.
 
 ## BYOND
 
-DreamSeeker, byondcore.dll и byondwin.dll — сторонние бинарные компоненты. Мод их не распространяет и не меняет на диске. Пользователь устанавливает поддерживаемую версию отдельно. Имена экспортов, RVA и наблюдаемая раскладка структур используются для совместимости с конкретной сборкой и не являются официальным стабильным SDK.
+DreamSeeker, byondcore.dll и byondwin.dll — сторонние бинарные компоненты. Мод их не распространяет и не меняет на диске. Лаунчер может по запросу игрока скачать официальный архив 516.1694 с www.byond.com и распаковать проверенную копию отдельно от установленного клиента. Имена экспортов, RVA и наблюдаемая раскладка структур используются для совместимости с конкретной сборкой и не являются официальным стабильным SDK.
 
 ## Авторство проекта
 

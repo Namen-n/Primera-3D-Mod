@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from asset_utils import fingerprint, alpha_fingerprint, default_assets_root
 from compile_structures import compile_structures
 from compile_views import compile_views
-from PIL import Image
+from PIL import Image, ImageChops
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--assets-root', type=Path, default=default_assets_root(__file__), help='Primera/BandaStation checkout containing icons/ and modular_bandastation/ (default: PRIMERA_ROOT, BANDASTATION_ROOT, or the sibling Primera directory)')
@@ -54,6 +54,13 @@ for path in sorted(paths):
         kind = 26  # Only a ceiling eligibility hint; never object geometry.
     elif '/hud/' in name:
         kind = 19
+    elif name in ('icons/mob/rideables/mecha.dmi', 'icons/mob/rideables/coop_mech.dmi'):
+        kind = 60
+    elif name in ('icons/obj/machines/barsigns.dmi', 'modular_bandastation/barsigns/icons/barsigns.dmi'):
+        kind = 62
+    elif name in ('icons/obj/doors/shutters.dmi', 'icons/obj/doors/shutters_radiation.dmi',
+                  'icons/obj/doors/shutters_window.dmi'):
+        kind = 63
     elif name == 'icons/obj/structures.dmi':
         kind = 7
     elif name == 'modular_bandastation/aesthetics/windows/icons/directional.dmi':
@@ -157,15 +164,22 @@ for path in sorted(paths):
         if kind == 29:
             eligible = not state_name.startswith('console')
         if kind == 19:
-            eligible = state_name in ('hand_l','hand_r','lhandactive','rhandactive')
+            eligible = state_name in ('hand_l','hand_r','lhandactive','rhandactive') or (
+                name == 'icons/hud/screen_gen.dmi' and state_name == 'arrow_large_white_still')
+        if kind == 60:
+            # Neither wreckage nor the pocket-sized VIM is a driveable chassis.
+            eligible = not (state_name.startswith('vim') or '-broken' in state_name or
+                            state_name in ('missile', 'paddy_sirens', 'error'))
         if kind == 7:
-            eligible = 'grille' in state_name.lower()
+            eligible = 'grille' in state_name.lower() or state_name == 'plasticflaps'
         if kind == 8:
             eligible = any(token in state_name.lower() for token in ('sofa', 'bench', 'pew'))
         if kind == 9:
             eligible = not any(token in state_name.lower() for token in ('toppled', 'folded', 'shock', 'slide'))
         if kind == 12:
             eligible = state_name.startswith('camera') and 'case' not in state_name
+        if kind == 14 and path.stem == 'flags':
+            eligible = state_name.startswith('flag_')
         if kind == 13:
             eligible = state_name.startswith(('piano', 'grand'))
         if kind == 4 and path.stem in ('lighting', 'lighting_overlay', 'light'):
@@ -175,6 +189,8 @@ for path in sorted(paths):
             frame_kind = kind
         if path.stem == 'sec' and state_name.startswith('recharger'):
             frame_kind = 53
+        if name == 'icons/obj/machines/kitchen.dmi' and re.fullmatch(r'griddle([123]|stand)_(on|off)', state_name):
+            frame_kind = 61
         if kind == 1 and ('/multi_tile/' in name or '/airlocks/icons/large/' in name):
             frame_kind = 52
         if kind == 9 and not state_name.startswith(('comfychair', 'carp_chair', 'shuttle_chair', 'echair')):
@@ -201,6 +217,12 @@ for path in sorted(paths):
             frame_kind = 24
         if kind == 19:
             frame_kind = 20 if state_name in ('lhandactive','rhandactive') else 19
+            if state_name == 'arrow_large_white_still': frame_kind = 66
+        if kind == 7 and state_name == 'plasticflaps':
+            frame_kind = 64
+        if ((name == 'icons/obj/machines/kitchen.dmi' and state_name in ('range_off','range_on')) or
+                (name == 'icons/obj/machines/kitchen_stove.dmi' and state_name == 'stove')):
+            frame_kind = 65
         dirs = re.search(r'^\s*dirs\s*=\s*(\d+)', block, re.M)
         frames = re.search(r'^\s*frames\s*=\s*(\d+)', block, re.M)
         dirs, frames = int(dirs[1]) if dirs else 1, int(frames[1]) if frames else 1
@@ -230,13 +252,18 @@ for path in sorted(paths):
                     axis = 1 if state_name in ('hand_l','lhandactive') else 2
                 if kind == 33:
                     axis = 1 if state_name == 'stairs_up' else 2
+                if kind == 60:
+                    # The direction index already stores the facing. Keep the
+                    # occupancy from get_mecha_occupancy_state() in this byte.
+                    empty = state_name.endswith(('-open', '_0_0'))
+                    axis = 1 if empty else 3 if state_name == 'clarke' else 2
                 if path.stem == 'chairs_wide' and state_name.startswith('bench_'):
                     bench_frames.setdefault(state_name, {})[direction] = (tile, axis)
                 key = fingerprint(tile)
-                if (kind in (25, 14) or frame_kind in (36, 52)) and dirs == 4:
+                if (kind in (25, 14, 63) or frame_kind in (36, 52)) and dirs == 4:
                     # DMI order is S, N, E, W. Wall devices point towards the
                     # wall: N is upright, including labels, controls and glow.
-                    # Consoles and large doors still show their S face.
+                    # Consoles, large doors and rolling shutters use the S elevation.
                     front_direction = 1 if frame_kind in (14, 36) else 0
                     front_index = index - direction - 1 + front_direction
                     front_x, front_y = (front_index % (im.width//w))*w, (front_index//(im.width//w))*h
@@ -330,12 +357,15 @@ metal = Image.open(ROOT / 'icons/turf/walls/wall.png').convert('RGBA').crop((0, 
 with out.open('a') as header:
     for label, values in [('lavaFrames', lava_frames), ('rockFrames', rock_frames), ('naturalFrames', natural_frames)]:
         header.write('static constexpr unsigned long long ' + label + '[] = {\n' + ''.join(f'0x{k:016x}ull,\n' for k in sorted(values)) + '};\n')
-# Compose the original transparent parallax star layers onto black.
-sky_source = Image.open(ROOT / 'icons/effects/parallax.dmi').convert('RGBA')
-sky = Image.new('RGBA', (480,480), (0,0,0,255))
-for x in range(3): sky = Image.alpha_composite(sky, sky_source.crop((x*480,0,(x+1)*480,480)))
+# Primera's three parallax frames have opaque black backgrounds. Add their
+# light so both star populations and the diffuse nebula survive composition.
+sky_source = Image.open(ROOT / 'icons/effects/parallax.dmi').convert('RGB')
+clouds, faint, bright = (sky_source.crop((i*480,0,(i+1)*480,480)) for i in range(3))
+stars = ImageChops.add(faint,bright).point(lambda x: min(255,x*1.45))
+sky = ImageChops.add(clouds,Image.new('RGB',clouds.size,(2,3,9)))
+sky = ImageChops.add(sky,stars).convert('RGBA')
 with (OUTPUT / 'space.generated.h').open('w') as header:
-    header.write('// Original parallax.dmi layers 1..3, composed on black.\nstatic constexpr unsigned spacePixels[230400] = {\n')
+    header.write('// Original parallax.dmi layers 1..3, additive.\nstatic constexpr unsigned spacePixels[230400] = {\n')
     header.write(','.join(f'0xff{r:02x}{g:02x}{b:02x}u' for r,g,b,a in zip(*[sky.tobytes()[c::4] for c in range(4)])))
     header.write('};\n')
 

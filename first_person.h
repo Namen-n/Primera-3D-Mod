@@ -18,6 +18,8 @@ FirstPersonView GetFirstPersonView();
 bool FirstPersonAimActive();
 bool StructureModelsEnabled();
 bool ModelsFacePlayer();
+enum class MechDrive { none, standard, cardinal };
+void SetFirstPersonDrive(MechDrive mode);
 void ToggleFirstPerson();
 void SuspendFirstPersonInput();
 void HandleFirstPersonMessage(MSG &message);
