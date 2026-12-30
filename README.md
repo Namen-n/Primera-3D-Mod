@@ -2,7 +2,7 @@
 
 Клиентский мод для игры в Space Station 13 от первого лица на серверах Primera.
 
-**[Скачать установщик для Windows](https://github.com/Namen-n/Primera-3D-Mod/releases/latest/download/Primera-3D.msi)** · [Версия без установки (ZIP)](https://github.com/Namen-n/Primera-3D-Mod/releases/latest/download/Primera-3D.zip) · [Что нового в v0.2.0](https://github.com/Namen-n/Primera-3D-Mod/releases/tag/v0.2.0)
+**[Скачать установщик для Windows](https://github.com/Namen-n/Primera-3D-Mod/releases/latest/download/Primera-3D.msi)** · [Версия без установки (ZIP)](https://github.com/Namen-n/Primera-3D-Mod/releases/latest/download/Primera-3D.zip) · [Что нового в v0.2.1](https://github.com/Namen-n/Primera-3D-Mod/releases/tag/v0.2.1)
 
 ## Как начать играть
 
@@ -13,12 +13,10 @@
 
 Для игры нужны Windows x64, .NET Framework 4.8 и Direct3D 9. Лаунчер открывается без консоли. Мод загружает DLL в новый процесс DreamSeeker. Файлы установленного BYOND остаются без изменений. Пользуйтесь модом на серверах, где это разрешено.
 
-## Что изменилось в v0.2.0
+## Что изменилось в v0.2.1
 
-- Предметы видны целиком в левой и правой руке. Размер зависит от видимой части спрайта и размеров игрового окна. Прицел остаётся свободным.
-- Добавлены модели техники для энергетики, производства, исследований, медицины, торговли и сервиса, а также растения, знамёна и флаги.
-- Доработаны окна, лестницы, вид на космос и управление мехами. Поворот камеры в кабине больше не отправляет команду движения.
-- Появились установщик и графический лаунчер с проверкой и загрузкой клиента. Настройки и последние адреса остаются на компьютере.
+- Исправлено расположение предметов в открытых шкафах. Из-за ошибки привязки к полу вещи могли пропадать за корпусом или накладываться друг на друга.
+- При взгляде спереди вещи размещаются внутри проёма стандартного шкафа. Если пол не виден, для расчёта позиции используется сам шкаф.
 
 ## Управление
 
@@ -43,8 +41,8 @@
 
 ## Исходники и лицензии
 
-[Исходники v0.2.0](https://github.com/Namen-n/Primera-3D-Mod/archive/refs/tags/v0.2.0.zip) · [Как собрать мод](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.0/BUILD.md) · [Отрисовка](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.0/docs/RENDERING.md)
+[Исходники v0.2.1](https://github.com/Namen-n/Primera-3D-Mod/archive/refs/tags/v0.2.1.zip) · [Как собрать мод](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.1/BUILD.md) · [Отрисовка](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.1/docs/RENDERING.md)
 
-Версия 0.2.0 от 30 декабря 2026 года — адаптация [SS13 First Person](https://github.com/TheSameEli/ss13_3d/tree/0015f4aec11e49e4765c261c40961de4d6ed31d4) автора TheSameEli для Primera. Автор адаптации — Namen-n.
+Версия 0.2.1 от 30 декабря 2026 года — адаптация [SS13 First Person](https://github.com/TheSameEli/ss13_3d/tree/0015f4aec11e49e4765c261c40961de4d6ed31d4) автора TheSameEli для Primera. Автор адаптации — Namen-n.
 
-Код распространяется по [GNU AGPL v3](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.0/LICENSE) без гарантий. У игровой графики отдельные лицензии. Часть графики космоподов доступна только для некоммерческого использования. [Источники и условия](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.0/THIRD_PARTY.md) также входят в папку `licenses` готовой сборки.
+Код распространяется по [GNU AGPL v3](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.1/LICENSE) без гарантий. У игровой графики отдельные лицензии. Часть графики космоподов доступна только для некоммерческого использования. [Источники и условия](https://github.com/Namen-n/Primera-3D-Mod/blob/v0.2.1/THIRD_PARTY.md) также входят в папку `licenses` готовой сборки.

@@ -1375,6 +1375,30 @@ static void heldItem(Batch &hand, unsigned side, DWORD color, float width, float
     quad(hand, corners[0], corners[1], corners[2], corners[3]);
 }
 using TileOrigins = std::unordered_map<int, std::pair<float, float>>;
+static TileOrigins findTileOrigins(const std::vector<Sprite> &sprites) {
+    TileOrigins origins;
+    // Only the first byte of the native Cid identifies a turf. Bytes 13..15
+    // can be nonzero. Oversized decals also carry turf Cids but shifted pixels.
+    for (const auto &s : sprites) {
+        if (s.plane != -6 || field<uint8_t>(s.data, 0xc) != 3 ||
+            field<uint16_t>(s.data, 4) != 32 || field<uint16_t>(s.data, 6) != 32 ||
+            origins.find(s.level) != origins.end())
+            continue;
+        origins[s.level] = {s.x - field<int16_t>(s.data, 0x50) * 32.f,
+                            s.y + field<int16_t>(s.data, 0x52) * 32.f};
+    }
+    // A cutaway deck may have no visible floor. The bottom 32 pixels of
+    // a locker/crate's native frame occupy its tile, even on a 48px canvas.
+    for (const auto &s : sprites) {
+        if (s.plane != -4 || (s.kind != 21 && s.kind != 22) || !s.model || !(s.color >> 24) ||
+            s.model->width != 32 || origins.find(s.level) != origins.end())
+            continue;
+        auto icon = s.anchor.icon ? s.anchor.icon : s.data;
+        origins[s.level] = {s.x + s.modelX - field<int16_t>(icon, 0x50) * 32.f,
+                            s.y + s.modelY + s.model->height - 32.f + field<int16_t>(icon, 0x52) * 32.f};
+    }
+    return origins;
+}
 static unsigned cardinalFacing(float dx, float dy, unsigned original);
 static unsigned modelFacing(const Sprite &s, const Camera &camera, float cx, float cy) {
     unsigned facing = s.model ? s.model->facing : 1;
@@ -1499,7 +1523,7 @@ static void placeLooseItems(std::vector<Sprite> &sprites, const TileOrigins &ori
     std::unordered_map<uint64_t, Group> groups;
     for (auto &item : sprites) {
         if (item.plane != -4 || item.kind || item.mech || item.cookingSize || !(item.color >> 24) ||
-            field<uint32_t>(item.data, 0xc) != 2)
+            field<uint8_t>(item.data, 0xc) != 2)
             continue;
         auto key = tileKey(item);
         // Stove vis_contents can have no map coordinates of their own.
@@ -1580,6 +1604,7 @@ static void placeLooseItems(std::vector<Sprite> &sprites, const TileOrigins &ori
             ny = std::cos(camera.view.yaw);
         }
         float base = group.top, width = 26, height = 21;
+        bool insideLocker = false;
         if (stove) {
             // The soup pot's pixel_y is elevation in the plan view. Replace
             // that offset with the actual centre and height of a burner.
@@ -1604,17 +1629,30 @@ static void placeLooseItems(std::vector<Sprite> &sprites, const TileOrigins &ori
             // A ceiling-height machine has no usable space on its roof.
             base = storage ? storage->supportZ + (locker ? 3.f : 10.5f) : 27.f;
             float offset = body->model ? 0.f : 13.f;
+            bool swungDoor = false;
             auto faces = StructureModels::library().faces;
             for (unsigned i = 0; body->model && i < body->model->count; ++i)
                 for (const auto &corner : faces[body->model->first + i].corners) {
                     float x = corner[0] / 64.f, y = corner[1] / 64.f, z = corner[2] / 64.f;
+                    swungDoor |= locker && x < -6.f && y > 16.f;
                     if (storage && !locker && z < 10.f)
                         continue;
                     if (locker && front > 0 && x < -6.f && y > 8.f && x * front - y * side < -width * .5f)
                         continue;
                     offset = std::max(offset, x * side + y * front);
                 }
-            offset = std::clamp(offset + .8f, 0.f, std::max(0.f, distance - 6.f));
+            insideLocker = swungDoor && front >= .92f && distance >= 16.f;
+            if (insideLocker) {
+                // Match storage_locker(): inner jambs at +/-6.3, sill at 2.7,
+                // hanger at 20. The grid stays fixed just inside the opening.
+                nx = float(edgeX[facing - 1]);
+                ny = float(edgeY[facing - 1]);
+                width = 11.5f;
+                height = 16.8f;
+                base = storage->supportZ + 2.8f;
+                offset = 6.f;
+            } else
+                offset = std::clamp(offset + .8f, 0.f, std::max(0.f, distance - 6.f));
             cx += nx * offset;
             cy += ny * offset;
         }
@@ -1640,7 +1678,7 @@ static void placeLooseItems(std::vector<Sprite> &sprites, const TileOrigins &ori
             unsigned row = i / cols, inRow = std::min(cols, count - row * cols);
             float along = (i % cols - (inRow - 1) * .5f) * step;
             float bottom = base;
-            if (storage)
+            if (storage && !insideLocker)
                 bottom += (height - rows * step) * .5f;
             float depth = ground ? ((rows - 1) * .5f - row) * depthStep : 0;
             item.supportZ = ground ? bottom : bottom + row * step;
@@ -3262,7 +3300,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
                     s.kind = 30;
                 }
                 if (useModels && t->model && !s.mech && !s.barSign &&
-                    (StructureModels::object(field<uint32_t>(s.data, 0xc), s.plane, t->model->kind) ||
+                    (StructureModels::object(field<uint8_t>(s.data, 0xc), s.plane, t->model->kind) ||
                      (s.level > currentLevel && s.plane == -6 && t->model->kind == StructureModels::stairs) ||
                      (s.plane == -4 && t->model->kind == plasticFlaps))) {
                     s.model = t->model;
@@ -3422,11 +3460,7 @@ bool DrawNativeVolume(void *driver, void *list, void *icons, NativePixels pixels
         levelSurfaceLighting[level] = lightingTexture;
     }
     assembleAppearances(device, icons, pixels, sprites, camera.eyeX, camera.eyeY, selfCid);
-    TileOrigins tileOrigins;
-    for (auto &s : sprites)
-        if (s.plane == -6 && field<uint32_t>(s.data, 0xc) == 3 && tileOrigins.find(s.level) == tileOrigins.end())
-            tileOrigins[s.level] = {s.x - field<int16_t>(s.data, 0x50) * 32.f,
-                                    s.y + field<int16_t>(s.data, 0x52) * 32.f};
+    const auto tileOrigins = findTileOrigins(sprites);
     for (auto &s : sprites)
         if (((s.model && (s.kind == 10 || s.kind == 9 || s.kind == 51 || s.kind == 2)) || s.kind == 6 ||
              s.kind == 1 || s.kind == 8 || s.kind == 24 || s.kind == 12 || s.kind == 14 || s.kind == 16 ||

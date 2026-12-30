@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="Primera 3D" Manufacturer="Primera 3D" Language="1049" Codepage="1251"
-           Version="0.2.0" UpgradeCode="283EC650-437D-4D76-8B27-CF8CD657BA8F">
+           Version="0.2.1" UpgradeCode="283EC650-437D-4D76-8B27-CF8CD657BA8F">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
              SummaryCodepage="1251" Description="Primera 3D" Manufacturer="Primera 3D"/>
     <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия Primera 3D."/>

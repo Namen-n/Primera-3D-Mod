@@ -1,6 +1,6 @@
-# Как собрать Primera 3D v0.2.0
+# Как собрать Primera 3D v0.2.1
 
-Готовая сборка для игроков доступна в [Releases](https://github.com/Namen-n/Primera-3D-Mod/releases/tag/v0.2.0). Эти шаги нужны для изменения кода или самостоятельной сборки.
+Готовая сборка для игроков доступна в [Releases](https://github.com/Namen-n/Primera-3D-Mod/releases/tag/v0.2.1). Эти шаги нужны для изменения кода или самостоятельной сборки.
 
 ## Подготовка
 
@@ -9,7 +9,7 @@
 Откройте PowerShell в пустой папке. Если уже распаковали исходники, пропустите первую команду и подставьте имя своей папки в `Set-Location`.
 
 ```powershell
-git clone --branch v0.2.0 --depth 1 https://github.com/Namen-n/Primera-3D-Mod.git Primera-3D-Mod
+git clone --branch v0.2.1 --depth 1 https://github.com/Namen-n/Primera-3D-Mod.git Primera-3D-Mod
 git clone --filter=blob:none --no-checkout https://github.com/SpaceStation220/Primera.git Primera
 git -C Primera sparse-checkout set icons modular_bandastation
 git -C Primera checkout --detach 756b2da5568a2cc42aa68a8c1c3b505f83e68a93

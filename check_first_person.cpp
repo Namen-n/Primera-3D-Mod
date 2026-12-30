@@ -926,6 +926,47 @@ static void checkItemLayout() {
         assert(s.supportZ == 0);
         aimAt(pile, s);
     }
+    // Exercise the native floor lookup as well as the layout. The type is
+    // one byte, a large decal can arrive first, and a deck can lack turfs.
+    for (bool floorVisible : {false, true}) {
+        unsigned char floorIcon[stride] = {}, decalIcon[stride] = {};
+        floorIcon[0xc] = 3;
+        floorIcon[0xd] = 0xa5;
+        floorIcon[0xe] = 0x5a;
+        floorIcon[0xf] = 0xff;
+        floorIcon[4] = floorIcon[6] = 32;
+        floorIcon[0x50] = 3;
+        floorIcon[0x52] = 2;
+        memcpy(decalIcon, floorIcon, stride);
+        decalIcon[4] = decalIcon[6] = 50;
+        auto locker = make(0, 0xc4b17f4d8080bcdcull, 48);
+        locker.y -= 16;
+        std::vector<Sprite> scene = {locker, make(2), make(1)};
+        scene[1].x += 7;
+        scene[2].y -= 9;
+        raw[1][0xd] = 0xa5;
+        scene.push_back({decalIcon, 80, -162, -6, 0, ~0u, -1});
+        if (floorVisible) {
+            scene.push_back({floorIcon, 80, -144, -6, 1, ~0u, -1});
+            scene[0].x += 5; // native floor must take precedence
+        }
+        const auto grid = findTileOrigins(scene);
+        assert(grid == origins);
+        scene.resize(3);
+        scene[0].doorX = grid.at(0).first;
+        scene[0].doorY = grid.at(0).second;
+        scene[0].doorW = 32;
+        placeLooseItems(scene, grid, camera);
+        assert(scene[1].slot.x > scene[2].slot.x + 5);
+        for (unsigned i : {1u, 2u}) {
+            const auto &item = scene[i];
+            assert(item.slot.size > 4 && std::abs(item.slot.x) + item.slot.size * .5f < 6.3f);
+            assert(item.slot.y == -58 && item.supportZ >= 2.7f && item.supportZ + item.slot.size < 20);
+            aimAt(scene, item);
+        }
+        raw[1][0xd] = 0;
+    }
+    puts("Locker: padded turf IDs, shifted decal, missing floor and separate item clicks: OK");
     // Test occlusion against the actual open door, casing and crate lid
     // up close and from oblique angles with both settings of the checkbox.
     for (auto hash : {0xc4b17f4d8080bcdcull, 0x06b94b32aa3de8d1ull})
